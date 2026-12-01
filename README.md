@@ -9,6 +9,11 @@ cannot be opened while advancing, Musicrab shows a message and tries the next
 track in that direction. **Play**, **Pause**, seek, and volume affect the current
 track.
 
+Musicrab shows the current track's title, artist, album, and embedded JPEG or
+PNG cover when available. It reads tags as tracks become current and updates
+their titles in the queue. Files without a title or cover use the filename or
+the default artwork.
+
 ## Run on Fedora
 
 Install Rust stable, a C compiler, and the ALSA development headers:

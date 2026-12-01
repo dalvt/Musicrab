@@ -1,28 +1,57 @@
 mod audio;
+mod metadata;
 
 use std::{
     error::Error,
-    sync::mpsc::{self, Sender},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 
 use audio::{Command, Update};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak,
+};
 
 slint::include_modules!();
+
+struct MetadataRequest {
+    revision: usize,
+    path: PathBuf,
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let window = PlayerWindow::new()?;
     window.set_volume(audio::INITIAL_VOLUME * 100.0);
 
     let (commands, receiver) = mpsc::channel();
+    let (metadata_requests, metadata_receiver) = mpsc::channel();
+    let revision = Arc::new(AtomicUsize::new(0));
+    let metadata_revision = Arc::clone(&revision);
+    let metadata_window = window.as_weak();
+    let metadata_worker = thread::Builder::new()
+        .name("musicrab-metadata".into())
+        .spawn(move || read_metadata(metadata_receiver, metadata_window, metadata_revision))?;
     let weak_window = window.as_weak();
     let worker = thread::Builder::new()
         .name("musicrab-audio".into())
         .spawn(move || {
             audio::run(receiver, |update| {
-                let _ =
-                    weak_window.upgrade_in_event_loop(move |window| update_window(window, update));
+                let request = update.track_changed.as_ref().map(|entry| MetadataRequest {
+                    revision: revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+                    path: entry.path.clone(),
+                });
+                if weak_window
+                    .upgrade_in_event_loop(move |window| update_window(window, update))
+                    .is_ok()
+                    && let Some(request) = request
+                {
+                    let _ = metadata_requests.send(request);
+                }
             });
         })?;
 
@@ -37,8 +66,54 @@ fn main() -> Result<(), Box<dyn Error>> {
     worker
         .join()
         .map_err(|_| "audio thread stopped unexpectedly")?;
+    let _ = metadata_worker.join();
     result?;
     Ok(())
+}
+
+fn read_metadata(
+    requests: Receiver<MetadataRequest>,
+    window: Weak<PlayerWindow>,
+    revision: Arc<AtomicUsize>,
+) {
+    metadata::configure_reader();
+    while let Ok(mut request) = requests.recv() {
+        for pending in requests.try_iter() {
+            request = pending;
+        }
+        if revision.load(Ordering::Relaxed) != request.revision {
+            continue;
+        }
+        let tags = metadata::read(&request.path);
+        if revision.load(Ordering::Relaxed) != request.revision {
+            continue;
+        }
+        let revision = Arc::clone(&revision);
+        let _ = window.upgrade_in_event_loop(move |window| {
+            if revision.load(Ordering::Relaxed) == request.revision {
+                show_metadata(window, tags);
+            }
+        });
+    }
+}
+
+fn show_metadata(window: PlayerWindow, tags: metadata::TrackMetadata) {
+    if let Some(title) = tags.title {
+        window.set_track_title(title.into());
+    }
+    if let Ok(index) = usize::try_from(window.get_current_track()) {
+        window
+            .get_queue_titles()
+            .set_row_data(index, window.get_track_title());
+    }
+    window.set_track_artist(tags.artist.into());
+    window.set_track_album(tags.album.into());
+    if let Some(cover) = tags.cover {
+        let (width, height) = cover.dimensions();
+        let pixels =
+            SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(cover.as_raw(), width, height);
+        window.set_track_cover(Image::from_rgba8(pixels));
+    }
 }
 
 fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
@@ -135,14 +210,18 @@ fn update_window(window: PlayerWindow, update: Update) {
         .current_track
         .and_then(|index| i32::try_from(index).ok())
         .unwrap_or(-1);
-    let track_changed =
-        window.get_current_track() != current_track || update.queue_titles.is_some();
+    let track_changed = update.track_changed.is_some();
     if let Some(titles) = update.queue_titles {
         let titles = titles.into_iter().map(Into::into).collect::<Vec<_>>();
         window.set_queue_titles(ModelRc::new(VecModel::from(titles)));
     }
     window.set_current_track(current_track);
-    window.set_track_title(update.title.unwrap_or_default().into());
+    if let Some(track) = update.track_changed {
+        window.set_track_title(track.title.into());
+        window.set_track_artist(Default::default());
+        window.set_track_album(Default::default());
+        window.set_track_cover(Image::default());
+    }
     window.set_track_duration(
         update
             .duration

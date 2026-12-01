@@ -105,6 +105,9 @@ export component PlayerWindow inherits Window {
     default-font-size: 14px;
 
     in property <string> track-title;
+    in property <string> track-artist;
+    in property <string> track-album;
+    in property <image> track-cover;
     in property <[string]> queue-titles;
     in property <int> current-track: -1;
     in property <float> playback-position;
@@ -186,10 +189,23 @@ export component PlayerWindow inherits Window {
                 padding: 16px;
                 spacing: 24px;
 
-                RecordArtwork {
+                Rectangle {
                     width: 168px;
                     height: self.width;
-                    playing: root.playing;
+                    background: #151b2a;
+                    border-radius: 18px;
+                    clip: true;
+                    if root.track-cover.width > 0 : Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.track-cover;
+                        image-fit: contain;
+                    }
+                    if root.track-cover.width == 0 : RecordArtwork {
+                        width: parent.width;
+                        height: parent.height;
+                        playing: root.playing;
+                    }
                 }
 
                 VerticalLayout {
@@ -208,6 +224,14 @@ export component PlayerWindow inherits Window {
                         color: root.text-color;
                         font-size: 30px;
                         font-weight: 700;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    if root.track-artist != "" || root.track-album != "" : Text {
+                        text: root.track-artist != "" && root.track-album != ""
+                            ? "\{root.track-artist}  ·  \{root.track-album}"
+                            : root.track-artist + root.track-album;
+                        color: root.subdued;
                         overflow: elide;
                         min-width: 0px;
                     }

@@ -25,7 +25,7 @@ pub enum Command {
 pub struct Update {
     pub queue_titles: Option<Vec<String>>,
     pub current_track: Option<usize>,
-    pub title: Option<String>,
+    pub track_changed: Option<QueueEntry>,
     pub position: Duration,
     pub duration: Option<Duration>,
     pub playing: bool,
@@ -33,9 +33,10 @@ pub struct Update {
     pub notice: Option<String>,
 }
 
-struct QueueEntry {
-    path: PathBuf,
-    title: String,
+#[derive(Clone)]
+pub struct QueueEntry {
+    pub path: PathBuf,
+    pub title: String,
 }
 
 impl From<PathBuf> for QueueEntry {
@@ -256,14 +257,18 @@ impl Playback {
     fn update(
         &self,
         queue_titles: Option<Vec<String>>,
+        previous_track: Option<usize>,
         seek_finished: bool,
         notice: Option<String>,
     ) -> Update {
         let current_track = self.track.as_ref().map(|track| track.index);
+        let track_changed = current_track
+            .filter(|_| current_track != previous_track || queue_titles.is_some())
+            .map(|index| self.queue[index].clone());
         Update {
             queue_titles,
             current_track,
-            title: current_track.map(|index| self.queue[index].title.clone()),
+            track_changed,
             position: self.position(),
             duration: self.track.as_ref().and_then(|track| track.duration),
             playing: self.output.is_some(),
@@ -331,6 +336,7 @@ pub fn run(commands: Receiver<Command>, mut publish: impl FnMut(Update)) {
             }
         };
 
+        let previous_track = playback.track.as_ref().map(|track| track.index);
         let mut queue_titles = None;
         let seek_finished = matches!(
             command,
@@ -364,7 +370,7 @@ pub fn run(commands: Receiver<Command>, mut publish: impl FnMut(Update)) {
             Some(Command::Shutdown) => break,
             None => playback.finish_if_ended(),
         };
-        publish(playback.update(queue_titles, seek_finished, notice));
+        publish(playback.update(queue_titles, previous_track, seek_finished, notice));
     }
 }
 
