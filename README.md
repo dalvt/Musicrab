@@ -1,7 +1,13 @@
 # Musicrab
 
-Musicrab is a Rust desktop player for local audio. Open an MP3, FLAC, WAV, or Ogg
-Vorbis file to play it, pause, seek, or adjust the volume.
+Musicrab is a Rust desktop player for local audio. Open one or more MP3, FLAC,
+WAV, or Ogg Vorbis files to start a new queue.
+
+Select a track in the queue or use **Previous** and **Next** to change tracks.
+Playback advances automatically and stops at the end of the queue. If a file
+cannot be opened while advancing, Musicrab shows a message and tries the next
+track in that direction. **Play**, **Pause**, seek, and volume affect the current
+track.
 
 ## Run on Fedora
 
@@ -16,7 +22,7 @@ Run the app from a desktop session. The file picker uses the desktop's XDG porta
 
 ```sh
 cargo run --locked
-cargo run --locked -- /path/to/song.flac
+cargo run --locked -- /path/to/first.flac /path/to/second.mp3
 ```
 
 Use a release build when measuring startup, CPU, or memory.

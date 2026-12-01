@@ -1,4 +1,4 @@
-import { Button, Palette, Slider } from "std-widgets.slint";
+import { Button, ListView, Palette, Slider } from "std-widgets.slint";
 
 component RecordArtwork inherits Rectangle {
     in property <bool> playing;
@@ -40,16 +40,73 @@ component RecordArtwork inherits Rectangle {
     }
 }
 
+component QueueTrack inherits Rectangle {
+    in property <string> track-title;
+    in property <bool> current;
+    callback activated();
+
+    height: 39px;
+    border-radius: 7px;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: #9dcbfa;
+    background: root.current ? #263955 : (mouse.has-hover ? #222b41 : transparent);
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.current ? "\{root.track-title}, current track" : root.track-title;
+    accessible-action-default => { root.activated(); }
+
+    keys := FocusScope {
+        key-released(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.activated();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Text {
+            text: root.track-title;
+            color: root.current ? #d4ebff : #d9def0;
+            overflow: elide;
+            min-width: 0px;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if root.current : Text {
+            text: "Current";
+            color: #9dcbfa;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+
+    mouse := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            keys.focus();
+            root.activated();
+        }
+    }
+}
+
 export component PlayerWindow inherits Window {
     title: "Musicrab";
-    preferred-width: 760px;
-    preferred-height: 452px;
-    min-width: 520px;
-    min-height: 414px;
+    preferred-width: 820px;
+    preferred-height: 574px;
+    min-width: 560px;
+    min-height: 510px;
     background: #111420;
     default-font-size: 14px;
 
     in property <string> track-title;
+    in property <[string]> queue-titles;
+    in property <int> current-track: -1;
     in property <float> playback-position;
     in property <float> track-duration;
     in property <bool> playing;
@@ -58,12 +115,15 @@ export component PlayerWindow inherits Window {
     in-out property <float> volume;
     private property <float> seek-position;
     private property <bool> editing-position;
-    private property <bool> has-track: root.track-title != "";
+    private property <bool> has-track: root.current-track >= 0;
     private property <color> text-color: #f3f4ff;
     private property <color> subdued: #a9b3d1;
 
-    callback open-file;
+    callback open-files;
     callback toggle-playback;
+    callback previous-track;
+    callback next-track;
+    callback play-track(int);
     callback seek(float);
     callback set-playback-volume(float);
 
@@ -80,6 +140,12 @@ export component PlayerWindow inherits Window {
         root.seek-position = root.playback-position;
     }
 
+    public function reveal-current-track() {
+        if root.has-track {
+            queue-list.ensure-row-visible(root.current-track, ScrollBehavior.instant);
+        }
+    }
+
     pure function timestamp(seconds: float) -> string {
         let minutes = floor(seconds / 60);
         let remainder = floor(seconds - minutes * 60);
@@ -90,7 +156,6 @@ export component PlayerWindow inherits Window {
     VerticalLayout {
         padding: 24px;
         spacing: 16px;
-        alignment: center;
 
         HorizontalLayout {
             height: 40px;
@@ -104,13 +169,14 @@ export component PlayerWindow inherits Window {
                 horizontal-stretch: 1;
             }
             Button {
-                text: "Open file…";
+                text: "Open files…";
                 enabled: !root.dialog-open;
-                clicked => { root.open-file(); }
+                clicked => { root.open-files(); }
             }
         }
 
         Rectangle {
+            height: 200px;
             background: #1a2032;
             border-width: 1px;
             border-color: #303952;
@@ -121,7 +187,7 @@ export component PlayerWindow inherits Window {
                 spacing: 24px;
 
                 RecordArtwork {
-                    width: 184px;
+                    width: 168px;
                     height: self.width;
                     playing: root.playing;
                 }
@@ -138,7 +204,7 @@ export component PlayerWindow inherits Window {
                         font-weight: 600;
                     }
                     Text {
-                        text: root.has-track ? root.track-title : "Open a track";
+                        text: root.has-track ? root.track-title : "Open audio files";
                         color: root.text-color;
                         font-size: 30px;
                         font-weight: 700;
@@ -152,12 +218,25 @@ export component PlayerWindow inherits Window {
                         wrap: word-wrap;
                     }
                     if root.has-track : HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: "Previous";
+                            min-height: 36px;
+                            enabled: root.current-track > 0;
+                            clicked => { root.previous-track(); }
+                        }
                         Button {
                             text: root.playing ? "Pause" : "Play";
                             primary: true;
                             min-width: 96px;
                             min-height: 36px;
                             clicked => { root.toggle-playback(); }
+                        }
+                        Button {
+                            text: "Next";
+                            min-height: 36px;
+                            enabled: root.current-track + 1 < root.queue-titles.length;
+                            clicked => { root.next-track(); }
                         }
                         Rectangle { horizontal-stretch: 1; }
                     }
@@ -223,6 +302,51 @@ export component PlayerWindow inherits Window {
                 min-width: 0px;
                 wrap: word-wrap;
                 font-size: 12px;
+            }
+        }
+
+        Rectangle {
+            min-height: 114px;
+            vertical-stretch: 1;
+            background: #171c2b;
+            border-color: #303952;
+            border-width: 1px;
+            border-radius: 14px;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 21px;
+                    Text {
+                        text: "Queue";
+                        color: root.text-color;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    if root.queue-titles.length > 0 : Text {
+                        text: root.queue-titles.length == 1 ? "1 track" : "\{root.queue-titles.length} tracks";
+                        color: root.subdued;
+                        font-size: 12px;
+                    }
+                }
+                if root.queue-titles.length == 0 : Text {
+                    text: "Select multiple files to play them in order.";
+                    color: root.subdued;
+                    vertical-stretch: 1;
+                    vertical-alignment: center;
+                }
+                queue-list := ListView {
+                    visible: root.queue-titles.length > 0;
+                    vertical-stretch: 1;
+                    accessible-label: "Playback queue";
+                    for track[index] in root.queue-titles : QueueTrack {
+                        width: parent.width;
+                        track-title: track;
+                        current: index == root.current-track;
+                        activated => { root.play-track(index); }
+                    }
+                }
             }
         }
     }

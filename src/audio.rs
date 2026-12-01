@@ -12,7 +12,10 @@ pub const INITIAL_VOLUME: f32 = 0.8;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 pub enum Command {
-    Open(PathBuf),
+    Open(Vec<PathBuf>),
+    PlayTrack(usize),
+    PreviousTrack,
+    NextTrack,
     TogglePlayback,
     Seek(f32),
     SetVolume(f32),
@@ -20,21 +23,51 @@ pub enum Command {
 }
 
 pub struct Update {
+    pub queue_titles: Option<Vec<String>>,
+    pub current_track: Option<usize>,
     pub title: Option<String>,
     pub position: Duration,
     pub duration: Option<Duration>,
     pub playing: bool,
     pub seek_finished: bool,
-    pub result: Option<Result<(), String>>,
+    pub notice: Option<String>,
+}
+
+struct QueueEntry {
+    path: PathBuf,
+    title: String,
+}
+
+impl From<PathBuf> for QueueEntry {
+    fn from(path: PathBuf) -> Self {
+        let title = path
+            .file_stem()
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let title = if title.is_empty() {
+            "Untitled track".into()
+        } else {
+            title
+        };
+        Self { path, title }
+    }
 }
 
 struct Track {
-    path: PathBuf,
-    title: String,
+    index: usize,
     duration: Option<Duration>,
     // The timestamp at which the current stream was opened, or the paused position.
     start_position: Duration,
     finished: bool,
+}
+
+type AudioDecoder = Decoder<BufReader<File>>;
+
+struct DecodedTrack {
+    index: usize,
+    source: AudioDecoder,
 }
 
 struct Output {
@@ -43,6 +76,7 @@ struct Output {
 }
 
 struct Playback {
+    queue: Vec<QueueEntry>,
     track: Option<Track>,
     output: Option<Output>,
     volume: f32,
@@ -51,25 +85,32 @@ struct Playback {
 impl Playback {
     fn new() -> Self {
         Self {
+            queue: Vec::new(),
             track: None,
             output: None,
             volume: INITIAL_VOLUME,
         }
     }
 
-    fn open(&mut self, path: PathBuf) -> Result<(), String> {
-        let decoder = decode_at(&path, Duration::ZERO)?;
-        let duration = decoder.total_duration();
-        let title = path
-            .file_stem()
-            .unwrap_or(path.as_os_str())
-            .to_string_lossy()
-            .into_owned();
+    fn replace_queue(&mut self, paths: Vec<PathBuf>) -> (Option<Vec<String>>, String) {
+        let queue: Vec<_> = paths.into_iter().map(QueueEntry::from).collect();
+        let (decoded, notice) = find_track(&queue, 0..queue.len());
+        let Some(decoded) = decoded else {
+            return (None, notice);
+        };
+        if let Err(error) = self.start_track(decoded) {
+            return (None, error);
+        }
+        let titles = queue.iter().map(|entry| entry.title.clone()).collect();
+        self.queue = queue;
+        (Some(titles), notice)
+    }
 
-        self.start_output(decoder)?;
+    fn start_track(&mut self, decoded: DecodedTrack) -> Result<(), String> {
+        let duration = decoded.source.total_duration();
+        self.start_output(decoded.source)?;
         self.track = Some(Track {
-            path,
-            title,
+            index: decoded.index,
             duration,
             start_position: Duration::ZERO,
             finished: false,
@@ -77,7 +118,7 @@ impl Playback {
         Ok(())
     }
 
-    fn start_output(&mut self, source: Decoder<BufReader<File>>) -> Result<(), String> {
+    fn start_output(&mut self, source: AudioDecoder) -> Result<(), String> {
         let device = match self.output.take() {
             Some(Output { player, device }) => {
                 drop(player);
@@ -97,6 +138,26 @@ impl Playback {
         Ok(())
     }
 
+    fn play_candidates(&mut self, indices: impl Iterator<Item = usize>) -> String {
+        let (decoded, notice) = find_track(&self.queue, indices);
+        if let Some(decoded) = decoded
+            && let Err(error) = self.start_track(decoded)
+        {
+            return error;
+        }
+        notice
+    }
+
+    fn next(&mut self) -> String {
+        let start = self.track.as_ref().map_or(0, |track| track.index + 1);
+        self.play_candidates(start..self.queue.len())
+    }
+
+    fn previous(&mut self) -> String {
+        let end = self.track.as_ref().map_or(0, |track| track.index);
+        self.play_candidates((0..end).rev())
+    }
+
     fn toggle(&mut self) -> Result<(), String> {
         let Some(track) = &self.track else {
             return Ok(());
@@ -112,7 +173,7 @@ impl Playback {
         } else {
             track.start_position
         };
-        let source = decode_at(&track.path, start)?;
+        let source = decode_at(&self.queue[track.index].path, start)?;
         self.start_output(source)?;
         if let Some(track) = &mut self.track {
             track.start_position = start;
@@ -138,7 +199,7 @@ impl Playback {
             return Ok(());
         }
         if self.output.is_some() {
-            let source = decode_at(&track.path, position)?;
+            let source = decode_at(&self.queue[track.index].path, position)?;
             self.start_output(source)?;
         }
         if let Some(track) = &mut self.track {
@@ -177,32 +238,72 @@ impl Playback {
         }
     }
 
-    fn finish_if_ended(&mut self) {
-        if let Some(output) = &self.output
-            && output.player.empty()
-        {
-            let end = self
-                .track
-                .as_ref()
-                .and_then(|track| track.duration)
-                .unwrap_or_else(|| self.position());
+    fn finish_if_ended(&mut self) -> Option<String> {
+        self.output
+            .as_ref()
+            .filter(|output| output.player.empty())?;
+        let track = self.track.as_ref()?;
+        let previous_index = track.index;
+        let end = track.duration.unwrap_or_else(|| self.position());
+        let notice = self.next();
+        if self.track.as_ref().map(|track| track.index) == Some(previous_index) {
             self.stop_output(end, true);
         }
+        // Keep a skip message visible if the queue ends without a new track.
+        (!notice.is_empty()).then_some(notice)
     }
 
-    fn update(&self, seek_finished: bool, result: Option<Result<(), String>>) -> Update {
+    fn update(
+        &self,
+        queue_titles: Option<Vec<String>>,
+        seek_finished: bool,
+        notice: Option<String>,
+    ) -> Update {
+        let current_track = self.track.as_ref().map(|track| track.index);
         Update {
-            title: self.track.as_ref().map(|track| track.title.clone()),
+            queue_titles,
+            current_track,
+            title: current_track.map(|index| self.queue[index].title.clone()),
             position: self.position(),
             duration: self.track.as_ref().and_then(|track| track.duration),
             playing: self.output.is_some(),
             seek_finished,
-            result,
+            notice,
         }
     }
 }
 
-fn decode_at(path: &Path, position: Duration) -> Result<Decoder<BufReader<File>>, String> {
+fn find_track(
+    queue: &[QueueEntry],
+    indices: impl Iterator<Item = usize>,
+) -> (Option<DecodedTrack>, String) {
+    let mut first_failure = None;
+    let mut failures = 0;
+    let mut decoded = None;
+    for index in indices {
+        let Some(entry) = queue.get(index) else {
+            continue;
+        };
+        match decode_at(&entry.path, Duration::ZERO) {
+            Ok(source) => {
+                decoded = Some(DecodedTrack { index, source });
+                break;
+            }
+            Err(error) => {
+                failures += 1;
+                first_failure
+                    .get_or_insert_with(|| format!("Could not play “{}”. {error}", entry.title));
+            }
+        }
+    }
+    let mut notice = first_failure.unwrap_or_default();
+    if failures > 1 {
+        notice.push_str(&format!(" {failures} files could not be played."));
+    }
+    (decoded, notice)
+}
+
+fn decode_at(path: &Path, position: Duration) -> Result<AudioDecoder, String> {
     let file = File::open(path).map_err(|error| format!("Could not open the file. {error}"))?;
     let mut decoder =
         Decoder::try_from(file).map_err(|error| format!("Could not read the audio. {error}"))?;
@@ -230,43 +331,64 @@ pub fn run(commands: Receiver<Command>, mut publish: impl FnMut(Update)) {
             }
         };
 
-        playback.finish_if_ended();
-        let seek_finished = matches!(command, Some(Command::Seek(_) | Command::Open(_)));
-        let result = match command {
-            Some(Command::Open(path)) => Some(playback.open(path)),
-            Some(Command::TogglePlayback) => Some(playback.toggle()),
-            Some(Command::Seek(position)) => Some(playback.seek(position)),
+        let mut queue_titles = None;
+        let seek_finished = matches!(
+            command,
+            Some(
+                Command::Seek(_)
+                    | Command::Open(_)
+                    | Command::PlayTrack(_)
+                    | Command::PreviousTrack
+                    | Command::NextTrack
+            )
+        );
+        let notice = match command {
+            Some(Command::Open(paths)) => {
+                let (titles, notice) = playback.replace_queue(paths);
+                queue_titles = titles;
+                Some(notice)
+            }
+            Some(Command::PlayTrack(index)) => {
+                Some(playback.play_candidates(std::iter::once(index)))
+            }
+            Some(Command::PreviousTrack) => Some(playback.previous()),
+            Some(Command::NextTrack) => Some(playback.next()),
+            Some(Command::TogglePlayback) => Some(playback.toggle().err().unwrap_or_default()),
+            Some(Command::Seek(position)) => {
+                Some(playback.seek(position).err().unwrap_or_default())
+            }
             Some(Command::SetVolume(volume)) => {
                 playback.set_volume(volume);
                 None
             }
             Some(Command::Shutdown) => break,
-            None => None,
+            None => playback.finish_if_ended(),
         };
-        publish(playback.update(seek_finished, result));
+        publish(playback.update(queue_titles, seek_finished, notice));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
+    use std::{fs, io::Cursor, time::SystemTime};
 
     use super::*;
 
+    // Mono WAV at 8 kHz with two samples: silence and half amplitude.
+    const TEST_WAV: &[u8] = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\0\x40";
+
     #[test]
     fn decodes_signed_16_bit_pcm_wav() {
-        // Mono WAV at 8 kHz with two samples: silence and half amplitude.
-        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\0\x40";
-        let samples: Vec<_> = Decoder::try_from(Cursor::new(wav)).unwrap().collect();
+        let samples: Vec<_> = Decoder::try_from(Cursor::new(TEST_WAV)).unwrap().collect();
         assert_eq!(samples, [0.0, 0.5]);
     }
 
     #[test]
     fn seeking_in_a_paused_track_keeps_the_output_closed() {
         let mut playback = Playback::new();
+        playback.queue.push(PathBuf::from("track.wav").into());
         playback.track = Some(Track {
-            path: PathBuf::from("track.wav"),
-            title: "track".into(),
+            index: 0,
             duration: Some(Duration::from_secs(20)),
             start_position: Duration::ZERO,
             finished: false,
@@ -278,5 +400,42 @@ mod tests {
         assert_eq!(playback.position(), Duration::from_secs(10));
         assert!(!playback.track.as_ref().unwrap().finished);
         assert!(playback.output.is_none());
+    }
+
+    #[test]
+    fn queue_scan_uses_the_requested_order_and_skips_unreadable_files() {
+        let nanos = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("musicrab-{}-{nanos}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let paths = ["first.wav", "unreadable.wav", "last.wav"];
+        let queue: Vec<_> = paths
+            .into_iter()
+            .map(|name| QueueEntry::from(folder.join(name)))
+            .collect();
+        fs::write(&queue[0].path, TEST_WAV).unwrap();
+        fs::write(&queue[1].path, b"not audio").unwrap();
+        fs::write(&queue[2].path, TEST_WAV).unwrap();
+
+        let (next, notice) = find_track(&queue, 1..3);
+        let next_index = next.map(|track| track.index);
+        let (previous, previous_notice) = find_track(&queue, (0..2).rev());
+        let previous_index = previous.map(|track| track.index);
+        fs::remove_dir_all(folder).unwrap();
+
+        assert_eq!(next_index, Some(2));
+        assert_eq!(previous_index, Some(0));
+        assert!(notice.contains("unreadable"));
+        assert!(previous_notice.contains("unreadable"));
+    }
+
+    #[test]
+    fn an_unreadable_replacement_preserves_the_current_queue() {
+        let mut playback = Playback::new();
+        playback.queue.push(PathBuf::from("existing.wav").into());
+        let (titles, notice) = playback.replace_queue(vec![PathBuf::new()]);
+
+        assert!(titles.is_none());
+        assert!(!notice.is_empty());
+        assert_eq!(playback.queue[0].title, "existing");
     }
 }
