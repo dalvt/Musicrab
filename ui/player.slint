@@ -1,0 +1,229 @@
+import { Button, Palette, Slider } from "std-widgets.slint";
+
+component RecordArtwork inherits Rectangle {
+    in property <bool> playing;
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: #50537b;
+    background: @linear-gradient(138deg, #29294b 0%, #1a2442 56%, #203e56 100%);
+    clip: true;
+
+    Rectangle {
+        width: parent.width * 0.76;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #666a927f;
+        background: @linear-gradient(128deg, #1f1c32 0%, #151b2a 62%, #242a43 100%);
+
+        for groove in 5 : Rectangle {
+            width: parent.width * (0.89 - groove * 0.11);
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: 1px;
+            border-color: #b7c2f02a;
+        }
+
+        Rectangle {
+            width: parent.width * 0.29;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.playing ? #9ce4fa : #a6b1e1;
+
+            Rectangle {
+                width: 7px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: #1e253e;
+            }
+        }
+    }
+}
+
+export component PlayerWindow inherits Window {
+    title: "Musicrab";
+    preferred-width: 760px;
+    preferred-height: 452px;
+    min-width: 520px;
+    min-height: 414px;
+    background: #111420;
+    default-font-size: 14px;
+
+    in property <string> track-title;
+    in property <float> playback-position;
+    in property <float> track-duration;
+    in property <bool> playing;
+    in property <bool> dialog-open;
+    in property <string> error-message;
+    in-out property <float> volume;
+    private property <float> seek-position;
+    private property <bool> editing-position;
+    private property <bool> has-track: root.track-title != "";
+    private property <color> text-color: #f3f4ff;
+    private property <color> subdued: #a9b3d1;
+
+    callback open-file;
+    callback toggle-playback;
+    callback seek(float);
+    callback set-playback-volume(float);
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    changed playback-position => {
+        if !root.editing-position {
+            root.seek-position = root.playback-position;
+        }
+    }
+
+    public function finish-seek() {
+        root.editing-position = false;
+        root.seek-position = root.playback-position;
+    }
+
+    pure function timestamp(seconds: float) -> string {
+        let minutes = floor(seconds / 60);
+        let remainder = floor(seconds - minutes * 60);
+        let padding = remainder < 10 ? "0" : "";
+        return "\{minutes}:\{padding}\{remainder}";
+    }
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        alignment: center;
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 12px;
+            Text {
+                text: "Musicrab";
+                color: root.text-color;
+                font-size: 23px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Open file…";
+                enabled: !root.dialog-open;
+                clicked => { root.open-file(); }
+            }
+        }
+
+        Rectangle {
+            background: #1a2032;
+            border-width: 1px;
+            border-color: #303952;
+            border-radius: 22px;
+
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 24px;
+
+                RecordArtwork {
+                    width: 184px;
+                    height: self.width;
+                    playing: root.playing;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    if root.playing : Text {
+                        text: "Now playing";
+                        color: #9dcbfa;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.has-track ? root.track-title : "Open a track";
+                        color: root.text-color;
+                        font-size: 30px;
+                        font-weight: 700;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    if !root.has-track : Text {
+                        text: "MP3, FLAC, WAV or Ogg Vorbis";
+                        color: root.subdued;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if root.has-track : HorizontalLayout {
+                        Button {
+                            text: root.playing ? "Pause" : "Play";
+                            primary: true;
+                            min-width: 96px;
+                            min-height: 36px;
+                            clicked => { root.toggle-playback(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 4px;
+            Slider {
+                accessible-label: "Playback position";
+                enabled: root.has-track && root.track-duration > 0;
+                maximum: max(1, root.track-duration);
+                step: 5;
+                value <=> root.seek-position;
+                changed(_) => { root.editing-position = true; }
+                released(value) => {
+                    root.editing-position = true;
+                    root.seek(value);
+                }
+            }
+            HorizontalLayout {
+                Text {
+                    text: root.timestamp(root.seek-position);
+                    color: root.subdued;
+                    font-size: 12px;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.track-duration > 0 ? root.timestamp(root.track-duration) : "–:––";
+                    color: root.subdued;
+                    font-size: 12px;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: "Volume";
+                color: root.subdued;
+                vertical-alignment: center;
+            }
+            Slider {
+                accessible-label: "Volume";
+                maximum: 100;
+                step: 5;
+                value <=> root.volume;
+                width: 120px;
+                changed(value) => { root.set-playback-volume(value / 100); }
+            }
+            Text {
+                text: "\{round(root.volume)}%";
+                color: root.subdued;
+                vertical-alignment: center;
+                width: 42px;
+            }
+            Text {
+                text: root.error-message;
+                color: #ffb7bf;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                min-width: 0px;
+                wrap: word-wrap;
+                font-size: 12px;
+            }
+        }
+    }
+}
