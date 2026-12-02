@@ -27,8 +27,8 @@ component TrackRow inherits Rectangle {
     in property <color> accent: JournalTheme.accent;
     callback activated();
 
-    height: root.current ? 78px : (root.two-lines ? 50px : 44px);
-    border-radius: 7px;
+    height: root.current ? JournalTheme.scaled(78px) : (root.two-lines ? JournalTheme.scaled(50px) : JournalTheme.scaled(44px));
+    border-radius: JournalTheme.scaled(7px);
     border-width: keys.has-focus ? 1px : 0px;
     border-color: root.accent;
     background: root.current
@@ -52,13 +52,13 @@ component TrackRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        spacing: 11px;
+        padding-left: JournalTheme.scaled(12px);
+        padding-right: JournalTheme.scaled(10px);
+        spacing: JournalTheme.scaled(11px);
 
         if root.current : JournalCover {
             cross-axis-self-alignment: center;
-            width: 54px;
+            width: JournalTheme.scaled(54px);
             height: self.width;
             art: root.art;
             accent: root.accent;
@@ -66,14 +66,14 @@ component TrackRow inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            spacing: 2px;
+            spacing: JournalTheme.scaled(2px);
             min-width: 0px;
             horizontal-stretch: 1;
             Text {
                 text: root.track-title;
                 color: JournalTheme.text;
                 font-family: root.current ? "DejaVu Serif" : "";
-                font-size: root.current ? 22px : 14px;
+                font-size: root.current ? JournalTheme.scaled(22px) : JournalTheme.scaled(14px);
                 font-weight: root.current ? 500 : 550;
                 overflow: elide;
                 min-width: 0px;
@@ -81,7 +81,7 @@ component TrackRow inherits Rectangle {
             if root.track-subtitle != "" : Text {
                 text: root.track-subtitle;
                 color: JournalTheme.muted;
-                font-size: 12px;
+                font-size: JournalTheme.scaled(12px);
                 overflow: elide;
                 min-width: 0px;
             }
@@ -99,12 +99,12 @@ component TrackRow inherits Rectangle {
 
 export component PlayerWindow inherits Window {
     title: "Musicrab";
-    preferred-width: 960px;
-    preferred-height: 680px;
-    min-width: root.focus-mode ? 348px : 660px;
-    min-height: root.focus-mode ? 480px : 470px;
+    preferred-width: 1100px;
+    preferred-height: 740px;
+    min-width: root.focus-mode ? 510px : 930px;
+    min-height: root.focus-mode ? 670px : 580px;
     background: JournalTheme.base;
-    default-font-size: 14px;
+    default-font-size: JournalTheme.scaled(14px);
 
     in property <string> track-title;
     in property <string> track-artist;
@@ -266,26 +266,26 @@ export component PlayerWindow inherits Window {
 
                 HorizontalLayout {
                     Rectangle {
-                        width: root.sidebar-compact ? 58px : 169px;
+                        width: root.sidebar-compact ? JournalTheme.scaled(58px) : JournalTheme.scaled(169px);
                         background: #0d1015ef;
                         VerticalLayout {
-                            padding: 9px;
-                            spacing: 6px;
+                            padding: JournalTheme.scaled(9px);
+                            spacing: JournalTheme.scaled(6px);
 
                             HorizontalLayout {
-                                height: 46px;
-                                spacing: 4px;
+                                height: JournalTheme.scaled(46px);
+                                spacing: JournalTheme.scaled(4px);
                                 if !root.sidebar-compact : Text {
                                     text: "Musicrab";
                                     color: JournalTheme.text;
-                                    font-size: 17px;
+                                    font-size: JournalTheme.scaled(17px);
                                     font-weight: 700;
                                     horizontal-stretch: 1;
                                     vertical-alignment: center;
                                 }
                                 JournalButton {
                                     cross-axis-self-alignment: center;
-                                    size: 34px;
+                                    size: JournalTheme.scaled(34px);
                                     symbol: JournalIcon.sidebar;
                                     label: root.sidebar-compact ? "Expand sidebar" : "Collapse sidebar";
                                     icon-only: true;
@@ -295,7 +295,7 @@ export component PlayerWindow inherits Window {
                             }
 
                             JournalButton {
-                                size: 39px;
+                                size: JournalTheme.scaled(39px);
                                 symbol: JournalIcon.queue;
                                 icon-only: root.sidebar-compact;
                                 align-start: true;
@@ -305,7 +305,7 @@ export component PlayerWindow inherits Window {
                                 clicked => { root.show-queue-tab(); }
                             }
                             JournalButton {
-                                size: 39px;
+                                size: JournalTheme.scaled(39px);
                                 symbol: JournalIcon.library;
                                 icon-only: root.sidebar-compact;
                                 align-start: true;
@@ -315,7 +315,7 @@ export component PlayerWindow inherits Window {
                                 clicked => { root.active-tab = PlayerTab.library; }
                             }
                             JournalButton {
-                                size: 39px;
+                                size: JournalTheme.scaled(39px);
                                 symbol: JournalIcon.playlists;
                                 icon-only: root.sidebar-compact;
                                 align-start: true;
@@ -336,12 +336,12 @@ export component PlayerWindow inherits Window {
                     Rectangle { width: 1px; background: #ffffff14; }
 
                     VerticalLayout {
-                        padding: 22px;
-                        spacing: 12px;
+                        padding: JournalTheme.scaled(22px);
+                        spacing: JournalTheme.scaled(12px);
                         horizontal-stretch: 1;
 
                         HorizontalLayout {
-                            spacing: 10px;
+                            spacing: JournalTheme.scaled(10px);
                             VerticalLayout {
                                 spacing: 1px;
                                 horizontal-stretch: 1;
@@ -349,13 +349,15 @@ export component PlayerWindow inherits Window {
                                     text: root.show-queue ? "Queue" : (root.show-library ? "Library" : "Playlists");
                                     color: JournalTheme.text;
                                     font-family: "DejaVu Serif";
-                                    font-size: 43px;
+                                    font-size: JournalTheme.scaled(43px);
                                     font-weight: 500;
+                                min-width: 0px;
+                                overflow: elide;
                                 }
                                 Text {
                                     text: root.section-count;
                                     color: JournalTheme.muted;
-                                    font-size: 12px;
+                                    font-size: JournalTheme.scaled(12px);
                                 }
                             }
                             JournalButton {
@@ -380,12 +382,12 @@ export component PlayerWindow inherits Window {
 
                         if root.show-queue && root.queue-rows.length == 0 : VerticalLayout {
                             alignment: center;
-                            spacing: 9px;
+                            spacing: JournalTheme.scaled(9px);
                             vertical-stretch: 1;
                             JournalGlyph {
                                 cross-axis-self-alignment: center;
-                                width: 43px;
-                                height: 43px;
+                                width: JournalTheme.scaled(43px);
+                                height: JournalTheme.scaled(43px);
                                 symbol: JournalIcon.queue;
                                 tint: root.accent;
                             }
@@ -393,13 +395,13 @@ export component PlayerWindow inherits Window {
                                 text: "Your queue is empty";
                                 color: JournalTheme.text;
                                 font-family: "DejaVu Serif";
-                                font-size: 25px;
+                                font-size: JournalTheme.scaled(25px);
                                 horizontal-alignment: center;
                             }
                             Text {
                                 text: "Open files or add tracks from your library.";
                                 color: JournalTheme.muted;
-                                font-size: 13px;
+                                font-size: JournalTheme.scaled(13px);
                                 horizontal-alignment: center;
                             }
                         }
@@ -412,11 +414,11 @@ export component PlayerWindow inherits Window {
                             accessible-label: "Playback queue";
                             for track[index] in root.queue-rows : Rectangle {
                                 width: parent.width;
-                                height: active-row.height + 4px;
+                                height: active-row.height + JournalTheme.scaled(4px);
 
                                 HorizontalLayout {
                                     height: active-row.height;
-                                    spacing: 6px;
+                                    spacing: JournalTheme.scaled(6px);
                                     active-row := TrackRow {
                                         horizontal-stretch: 1;
                                         min-width: 0px;
@@ -432,7 +434,7 @@ export component PlayerWindow inherits Window {
                                         symbol: JournalIcon.up;
                                         label: "Move \{track.title} up";
                                         icon-only: true;
-                                        size: 31px;
+                                        size: JournalTheme.scaled(31px);
                                         enabled: index > 0;
                                         clicked => { root.move-queue-track(track.id, true); }
                                     }
@@ -441,7 +443,7 @@ export component PlayerWindow inherits Window {
                                         symbol: JournalIcon.down;
                                         label: "Move \{track.title} down";
                                         icon-only: true;
-                                        size: 31px;
+                                        size: JournalTheme.scaled(31px);
                                         enabled: index + 1 < root.queue-rows.length;
                                         clicked => { root.move-queue-track(track.id, false); }
                                     }
@@ -450,7 +452,7 @@ export component PlayerWindow inherits Window {
                                         symbol: JournalIcon.remove;
                                         label: "Remove \{track.title} from queue";
                                         icon-only: true;
-                                        size: 31px;
+                                        size: JournalTheme.scaled(31px);
                                         clicked => { root.remove-queue-track(track.id); }
                                     }
                                 }
@@ -459,40 +461,45 @@ export component PlayerWindow inherits Window {
                         }
 
                         if root.show-library : HorizontalLayout {
-                            spacing: 8px;
+                            spacing: JournalTheme.scaled(8px);
                             LineEdit {
+                                min-height: JournalTheme.scaled(32px);
                                 placeholder-text: "Search tracks";
                                 accessible-label: "Search library";
-                                min-width: 98px;
+                                min-width: JournalTheme.scaled(98px);
                                 text <=> root.library-query;
                                 edited(_) => { root.search-library(); }
                             }
                             Button {
+                                min-height: JournalTheme.scaled(32px);
                                 text: "Add folder…";
                                 enabled: !root.dialog-open && !root.library-scanning;
                                 clicked => { root.add-library-folder(); }
                             }
                             Button {
+                                min-height: JournalTheme.scaled(32px);
                                 text: "Refresh";
                                 enabled: !root.library-scanning && root.library-folders.length > 0;
                                 clicked => { root.refresh-library(); }
                             }
                         }
                         if root.show-library && root.library-folders.length > 0 : HorizontalLayout {
-                            spacing: 8px;
+                            spacing: JournalTheme.scaled(8px);
                             Text {
                                 text: "Folders";
                                 color: JournalTheme.muted;
                                 vertical-alignment: center;
                             }
                             ComboBox {
+                                min-height: JournalTheme.scaled(32px);
                                 model: root.library-folders;
                                 current-index <=> root.folder-index;
                                 accessible-label: "Library folders";
-                                min-width: 100px;
+                                min-width: JournalTheme.scaled(100px);
                                 horizontal-stretch: 1;
                             }
                             Button {
+                                min-height: JournalTheme.scaled(32px);
                                 text: "Remove folder";
                                 enabled: !root.library-scanning;
                                 clicked => { root.remove-library-folder(root.folder-index); }
@@ -501,7 +508,7 @@ export component PlayerWindow inherits Window {
                         if root.show-library && root.library-notice != "" : Text {
                             text: root.library-notice;
                             color: JournalTheme.error;
-                            font-size: 12px;
+                            font-size: JournalTheme.scaled(12px);
                             min-width: 0px;
                             overflow: elide;
                         }
@@ -520,8 +527,8 @@ export component PlayerWindow inherits Window {
                             accessible-label: "Library tracks";
                             for track[index] in root.library-tracks : HorizontalLayout {
                                 width: parent.width;
-                                height: 50px;
-                                spacing: 7px;
+                                height: JournalTheme.scaled(50px);
+                                spacing: JournalTheme.scaled(7px);
                                 TrackRow {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
@@ -570,16 +577,16 @@ export component PlayerWindow inherits Window {
             }
 
             if root.focus-mode : VerticalLayout {
-                padding-left: 20px;
-                padding-right: 20px;
-                padding-top: 10px;
-                padding-bottom: 6px;
-                spacing: 4px;
+                padding-left: JournalTheme.scaled(20px);
+                padding-right: JournalTheme.scaled(20px);
+                padding-top: JournalTheme.scaled(10px);
+                padding-bottom: JournalTheme.scaled(6px);
+                spacing: JournalTheme.scaled(4px);
                 vertical-stretch: 1;
 
                 HorizontalLayout {
-                    height: 40px;
-                    spacing: 8px;
+                    height: JournalTheme.scaled(40px);
+                    spacing: JournalTheme.scaled(8px);
                     JournalButton {
                         cross-axis-self-alignment: center;
                         label: "Exit focus";
@@ -601,27 +608,28 @@ export component PlayerWindow inherits Window {
                 Rectangle {
                     vertical-stretch: 1;
                     VerticalLayout {
-                        width: min(420px, parent.width);
+                        width: min(JournalTheme.scaled(420px), parent.width);
                         x: (parent.width - self.width) / 2;
                         height: parent.height;
                         alignment: center;
-                        spacing: root.height < 540px ? 8px : 13px;
+                        spacing: root.height < 760px ? JournalTheme.scaled(8px) : JournalTheme.scaled(13px);
 
                         JournalCover {
                             cross-axis-self-alignment: center;
-                            width: min(280px, root.height * 0.39);
+                            width: min(JournalTheme.scaled(280px), parent.width,
+                                max(JournalTheme.scaled(110px), parent.height - JournalTheme.scaled(230px)));
                             height: self.width;
                             art: root.track-cover;
                             accent: root.accent;
                         }
                         VerticalLayout {
-                            spacing: 3px;
+                            spacing: JournalTheme.scaled(3px);
                             Text {
                                 text: root.has-track ? root.track-title : "Choose a track";
                                 color: JournalTheme.text;
                                 font-family: "DejaVu Serif";
                                 font-weight: 550;
-                                font-size: root.height < 540px ? 27px : 34px;
+                                font-size: root.height < 760px ? JournalTheme.scaled(27px) : JournalTheme.scaled(34px);
                                 horizontal-alignment: center;
                                 min-width: 0px;
                                 overflow: elide;
@@ -629,7 +637,7 @@ export component PlayerWindow inherits Window {
                             if root.track-artist != "" : Text {
                                 text: root.track-artist;
                                 color: JournalTheme.text;
-                                font-size: 14px;
+                                font-size: JournalTheme.scaled(14px);
                                 horizontal-alignment: center;
                                 min-width: 0px;
                                 overflow: elide;
@@ -637,7 +645,7 @@ export component PlayerWindow inherits Window {
                             if root.track-album != "" : Text {
                                 text: root.track-album;
                                 color: JournalTheme.muted;
-                                font-size: 12px;
+                                font-size: JournalTheme.scaled(12px);
                                 horizontal-alignment: center;
                                 min-width: 0px;
                                 overflow: elide;
@@ -665,7 +673,7 @@ export component PlayerWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: center;
-                            spacing: 11px;
+                            spacing: JournalTheme.scaled(11px);
                             JournalModes {
                                 shuffle: root.shuffle;
                                 repeat-mode: root.repeat-mode;
@@ -675,7 +683,7 @@ export component PlayerWindow inherits Window {
                             }
                             JournalVolume {
                                 accent: root.accent;
-                                width: 91px;
+                                width: JournalTheme.scaled(91px);
                                 value <=> root.volume;
                                 changed-value(value) => { root.set-playback-volume(value / 100); }
                             }
@@ -687,45 +695,45 @@ export component PlayerWindow inherits Window {
             if root.error-message != "" : Text {
                 text: root.error-message;
                 color: JournalTheme.error;
-                font-size: 12px;
-                height: 20px;
+                font-size: JournalTheme.scaled(12px);
+                height: JournalTheme.scaled(20px);
                 horizontal-alignment: center;
                 overflow: elide;
                 min-width: 0px;
             }
 
             if !root.focus-mode : Rectangle {
-                height: 88px;
+                height: JournalTheme.scaled(88px);
                 background: #0d1015f5;
 
                 Rectangle { y: 0px; width: parent.width; height: 1px; background: #ffffff24; }
 
                 HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 12px;
+                    padding-left: JournalTheme.scaled(14px);
+                    padding-right: JournalTheme.scaled(14px);
+                    spacing: JournalTheme.scaled(12px);
 
                     HorizontalLayout {
-                        spacing: 9px;
+                        spacing: JournalTheme.scaled(9px);
                         horizontal-stretch: 1;
-                        min-width: 92px;
+                        min-width: JournalTheme.scaled(92px);
 
                         if root.has-track : JournalCover {
                             cross-axis-self-alignment: center;
-                            width: 42px;
+                            width: JournalTheme.scaled(42px);
                             height: self.width;
                             art: root.track-cover;
                             accent: root.accent;
                         }
                         VerticalLayout {
                             alignment: center;
-                            spacing: 3px;
+                            spacing: JournalTheme.scaled(3px);
                             horizontal-stretch: 1;
                             min-width: 0px;
                             Text {
                                 text: root.has-track ? root.track-title : "Nothing playing";
                                 color: JournalTheme.text;
-                                font-size: 13px;
+                                font-size: JournalTheme.scaled(13px);
                                 font-weight: 650;
                                 min-width: 0px;
                                 overflow: elide;
@@ -733,7 +741,7 @@ export component PlayerWindow inherits Window {
                             if root.track-artist != "" : Text {
                                 text: root.track-artist;
                                 color: JournalTheme.muted;
-                                font-size: 12px;
+                                font-size: JournalTheme.scaled(12px);
                                 min-width: 0px;
                                 overflow: elide;
                             }
@@ -742,8 +750,8 @@ export component PlayerWindow inherits Window {
 
                     VerticalLayout {
                         alignment: center;
-                        spacing: 3px;
-                        min-width: 170px;
+                        spacing: JournalTheme.scaled(3px);
+                        min-width: JournalTheme.scaled(170px);
                         horizontal-stretch: 2;
 
                         JournalTransport {
@@ -768,8 +776,8 @@ export component PlayerWindow inherits Window {
 
                     VerticalLayout {
                         alignment: center;
-                        spacing: 2px;
-                        min-width: 94px;
+                        spacing: JournalTheme.scaled(2px);
+                        min-width: JournalTheme.scaled(94px);
                         horizontal-stretch: 1;
                         JournalModes {
                             shuffle: root.shuffle;
@@ -782,7 +790,7 @@ export component PlayerWindow inherits Window {
                             alignment: center;
                             JournalVolume {
                                 accent: root.accent;
-                                width: 100px;
+                                width: JournalTheme.scaled(100px);
                                 value <=> root.volume;
                                 changed-value(value) => { root.set-playback-volume(value / 100); }
                             }

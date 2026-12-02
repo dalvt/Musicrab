@@ -14,13 +14,17 @@ export global JournalTheme {
     out property <color> line: #333944;
     out property <color> accent: #a8b4cc;
     out property <color> error: #ffb8c1;
+
+    public pure function scaled(value: length) -> length {
+        return value * 1.5;
+    }
 }
 
 export component JournalGlyph inherits Rectangle {
     in property <JournalIcon> symbol;
     in property <color> tint: JournalTheme.text;
-    min-width: 18px;
-    min-height: 18px;
+    min-width: JournalTheme.scaled(18px);
+    min-height: JournalTheme.scaled(18px);
     accessible-role: none;
 
     pure function outline(symbol: JournalIcon) -> string {
@@ -51,7 +55,7 @@ export component JournalGlyph inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         stroke: root.tint;
-        stroke-width: 1.6px;
+        stroke-width: JournalTheme.scaled(1.6px);
         fill: root.symbol == JournalIcon.play || root.symbol == JournalIcon.pause
             ? root.tint : transparent;
         commands: root.outline(root.symbol);
@@ -68,17 +72,17 @@ export component JournalButton inherits Rectangle {
     in property <bool> checkable;
     in property <bool> primary;
     in property <bool> outlined;
-    in property <length> size: 34px;
+    in property <length> size: JournalTheme.scaled(34px);
     in property <color> accent: JournalTheme.accent;
     callback clicked();
 
-    min-width: root.icon-only ? root.size : content.min-width + 20px;
+    min-width: root.icon-only ? root.size : content.min-width + JournalTheme.scaled(20px);
     max-width: root.icon-only ? root.size : 100000px;
     horizontal-stretch: root.align-start ? 1 : 0;
     min-height: root.size;
     preferred-height: root.size;
     max-height: root.size;
-    border-radius: root.primary ? root.size / 2 : 7px;
+    border-radius: root.primary ? root.size / 2 : JournalTheme.scaled(7px);
     border-width: keys.has-focus || root.outlined ? 1px : 0px;
     border-color: keys.has-focus ? root.accent : JournalTheme.line;
     background: root.primary && root.enabled ? root.accent
@@ -109,15 +113,15 @@ export component JournalButton inherits Rectangle {
     }
 
     content := HorizontalLayout {
-        x: root.icon-only ? 0px : 10px;
+        x: root.icon-only ? 0px : JournalTheme.scaled(10px);
         width: parent.width - self.x * 2;
         height: parent.height;
         alignment: root.align-start && !root.icon-only ? start : center;
-        spacing: 7px;
+        spacing: JournalTheme.scaled(7px);
 
         if root.symbol != JournalIcon.none : JournalGlyph {
             cross-axis-self-alignment: center;
-            width: root.primary ? 22px : 18px;
+            width: root.primary ? JournalTheme.scaled(22px) : JournalTheme.scaled(18px);
             height: self.width;
             symbol: root.symbol;
             tint: root.foreground;
@@ -125,7 +129,7 @@ export component JournalButton inherits Rectangle {
         if !root.icon-only : Text {
             text: root.label;
             color: root.foreground;
-            font-size: 13px;
+            font-size: JournalTheme.scaled(13px);
             font-weight: root.selected ? 650 : 500;
             vertical-alignment: center;
         }
@@ -148,7 +152,7 @@ export component JournalButton inherits Rectangle {
 export component JournalCover inherits Rectangle {
     in property <image> art;
     in property <color> accent: JournalTheme.accent;
-    border-radius: min(14px, self.width * 0.16);
+    border-radius: min(JournalTheme.scaled(14px), self.width * 0.16);
     border-width: 1px;
     border-color: #ffffff18;
     background: @linear-gradient(145deg, #242932, #111318 68%);
@@ -158,10 +162,10 @@ export component JournalCover inherits Rectangle {
         width: parent.width;
         height: parent.height;
         source: root.art;
-        image-fit: contain;
+        image-fit: cover;
     }
     if root.art.width == 0 : JournalGlyph {
-        width: max(18px, parent.width * 0.48);
+        width: max(JournalTheme.scaled(18px), parent.width * 0.48);
         height: self.width;
         symbol: JournalIcon.disc;
         tint: root.accent.with-alpha(0.75);
@@ -179,7 +183,7 @@ export component JournalTransport inherits HorizontalLayout {
     callback toggle();
     callback next();
     alignment: center;
-    spacing: root.large ? 14px : 6px;
+    spacing: root.large ? JournalTheme.scaled(14px) : JournalTheme.scaled(6px);
 
     JournalButton {
         cross-axis-self-alignment: center;
@@ -187,7 +191,7 @@ export component JournalTransport inherits HorizontalLayout {
         symbol: JournalIcon.previous;
         icon-only: true;
         enabled: root.has-track && root.can-previous;
-        size: root.large ? 42px : 32px;
+        size: root.large ? JournalTheme.scaled(42px) : JournalTheme.scaled(32px);
         clicked => { root.previous(); }
     }
     JournalButton {
@@ -198,7 +202,7 @@ export component JournalTransport inherits HorizontalLayout {
         primary: true;
         accent: root.accent;
         enabled: root.has-track;
-        size: root.large ? 54px : 38px;
+        size: root.large ? JournalTheme.scaled(54px) : JournalTheme.scaled(38px);
         clicked => { root.toggle(); }
     }
     JournalButton {
@@ -207,7 +211,7 @@ export component JournalTransport inherits HorizontalLayout {
         symbol: JournalIcon.next;
         icon-only: true;
         enabled: root.has-track && root.can-next;
-        size: root.large ? 42px : 32px;
+        size: root.large ? JournalTheme.scaled(42px) : JournalTheme.scaled(32px);
         clicked => { root.next(); }
     }
 }
@@ -219,7 +223,7 @@ export component JournalModes inherits HorizontalLayout {
     callback toggle-shuffle();
     callback cycle-repeat();
     alignment: center;
-    spacing: 4px;
+    spacing: JournalTheme.scaled(4px);
 
     JournalButton {
         cross-axis-self-alignment: center;
@@ -228,7 +232,7 @@ export component JournalModes inherits HorizontalLayout {
         selected: root.shuffle;
         checkable: true;
         accent: root.accent;
-        size: 32px;
+        size: JournalTheme.scaled(32px);
         clicked => { root.toggle-shuffle(); }
     }
     JournalButton {
@@ -237,7 +241,7 @@ export component JournalModes inherits HorizontalLayout {
         label: root.repeat-mode == 1 ? "Repeat all" : (root.repeat-mode == 2 ? "Repeat one" : "Repeat off");
         selected: root.repeat-mode != 0;
         accent: root.accent;
-        size: 32px;
+        size: JournalTheme.scaled(32px);
         clicked => { root.cycle-repeat(); }
     }
 }
@@ -250,9 +254,9 @@ component JournalSlider inherits Rectangle {
     in-out property <float> value;
     callback changed(float);
     callback released(float);
-    min-width: 44px;
-    height: 21px;
-    border-radius: 6px;
+    min-width: JournalTheme.scaled(44px);
+    height: JournalTheme.scaled(21px);
+    border-radius: JournalTheme.scaled(6px);
     border-width: input.has-focus ? 1px : 0px;
     border-color: root.accent;
     forward-focus: input;
@@ -262,8 +266,8 @@ component JournalSlider inherits Rectangle {
     rail := Rectangle {
         x: 10px;
         width: parent.width - 20px;
-        height: 3px;
-        border-radius: 1.5px;
+        height: JournalTheme.scaled(3px);
+        border-radius: JournalTheme.scaled(1.5px);
         background: JournalTheme.line;
 
         Rectangle {
@@ -275,7 +279,7 @@ component JournalSlider inherits Rectangle {
         }
     }
     if root.enabled : Rectangle {
-        width: 10px;
+        width: JournalTheme.scaled(10px);
         height: self.width;
         x: rail.x + rail.width * root.progress - self.width / 2;
         border-radius: self.width / 2;
@@ -299,17 +303,17 @@ export component JournalVolume inherits HorizontalLayout {
     in property <color> accent: JournalTheme.accent;
     in-out property <float> value;
     callback changed-value(float);
-    spacing: 5px;
+    spacing: JournalTheme.scaled(5px);
 
     JournalGlyph {
         cross-axis-self-alignment: center;
-        width: 17px;
-        height: 17px;
+        width: JournalTheme.scaled(17px);
+        height: JournalTheme.scaled(17px);
         symbol: JournalIcon.volume;
         tint: JournalTheme.muted;
     }
     JournalSlider {
-        min-width: 54px;
+        min-width: JournalTheme.scaled(54px);
         label: "Volume";
         accent: root.accent;
         value <=> root.value;
@@ -347,14 +351,14 @@ export component JournalTimeline inherits VerticalLayout {
         Text {
             text: root.timestamp(root.position);
             color: JournalTheme.muted;
-            font-size: 11px;
+            font-size: JournalTheme.scaled(11px);
             horizontal-stretch: 1;
         }
         Text {
             text: root.duration <= 0 ? "–:––"
                 : (root.remaining ? "−" + root.timestamp(root.duration - root.position) : root.timestamp(root.duration));
             color: JournalTheme.muted;
-            font-size: 11px;
+            font-size: JournalTheme.scaled(11px);
         }
     }
 }
