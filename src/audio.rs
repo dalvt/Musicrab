@@ -1,8 +1,9 @@
 use std::{
+    ffi::OsString,
     fs::File,
     io::BufReader,
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender},
     time::Duration,
 };
 
@@ -20,6 +21,8 @@ pub enum Command {
         paths: Vec<PathBuf>,
         start: usize,
     },
+    LoadPlaylist(Vec<PathBuf>),
+    SnapshotQueue(Sender<Vec<OsString>>),
     Append(PathBuf),
     PlayTrack(i32),
     MoveTrack(i32, Direction),
@@ -171,16 +174,22 @@ impl Playback {
         &mut self,
         paths: Vec<PathBuf>,
         start: usize,
+        navigation: Navigation,
     ) -> (Option<QueueChange>, String) {
         let queue: Vec<_> = paths.into_iter().map(|path| self.entry(path)).collect();
         let (decoded, notice) = find_track(&queue, start..queue.len());
-        let Some(decoded) = decoded else {
+        if let Some(decoded) = decoded {
+            if let Err(error) = self.start_track(decoded, navigation) {
+                return (None, error);
+            }
+        } else if matches!(navigation, Navigation::Pause) {
+            self.output = None;
+            self.track = None;
+        } else {
             return (None, notice);
-        };
-        if let Err(error) = self.start_track(decoded, Navigation::Play) {
-            return (None, error);
         }
         self.queue = queue;
+        self.save_session = true;
         self.rebuild_order();
         (Some(self.queue_replaced()), notice)
     }
@@ -388,7 +397,10 @@ impl Playback {
     fn start_track(&mut self, decoded: DecodedTrack, navigation: Navigation) -> Result<(), String> {
         let duration = decoded.source.total_duration();
         let stopped = match navigation {
-            Navigation::Pause => false,
+            Navigation::Pause => {
+                self.output = None;
+                false
+            }
             Navigation::PreservePlaybackState if self.output.is_none() => self.is_stopped(),
             _ => {
                 self.start_output(decoded.source)?;
@@ -713,7 +725,7 @@ pub fn run(
             )),
         }
     } else {
-        Some(playback.replace_queue(paths, 0))
+        Some(playback.replace_queue(paths, 0, Navigation::Play))
     };
     if let Some((change, notice)) = startup {
         publish(playback.update(change, None, false, Some(notice)));
@@ -739,6 +751,7 @@ pub fn run(
             Some(
                 Command::Seek(_)
                 | Command::Open { .. }
+                | Command::LoadPlaylist(_)
                 | Command::PlayTrack(_)
                 | Command::PreviousTrack(_)
                 | Command::NextTrack(_),
@@ -749,9 +762,24 @@ pub fn run(
         };
         let notice = match command {
             Some(Command::Open { paths, start }) => {
-                let (change, notice) = playback.replace_queue(paths, start);
+                let (change, notice) = playback.replace_queue(paths, start, Navigation::Play);
                 queue_change = change;
                 Some(notice)
+            }
+            Some(Command::LoadPlaylist(paths)) => {
+                let (change, notice) = playback.replace_queue(paths, 0, Navigation::Pause);
+                queue_change = change;
+                Some(notice)
+            }
+            Some(Command::SnapshotQueue(reply)) => {
+                let _ = reply.send(
+                    playback
+                        .queue
+                        .iter()
+                        .map(|entry| entry.path.clone().into_os_string())
+                        .collect(),
+                );
+                continue;
             }
             Some(Command::Append(path)) => {
                 let (change, notice) = playback.append(path);
@@ -886,11 +914,39 @@ mod tests {
         playback
             .queue
             .push(QueueEntry::new(0, "existing.wav".into()));
-        let (titles, notice) = playback.replace_queue(vec![PathBuf::new()], 0);
+        let (titles, notice) = playback.replace_queue(vec![PathBuf::new()], 0, Navigation::Play);
 
         assert!(titles.is_none());
         assert!(!notice.is_empty());
         assert_eq!(playback.queue[0].title, "existing");
+    }
+
+    #[test]
+    fn loading_a_playlist_can_replace_the_queue_with_missing_or_no_tracks() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("missing.wav");
+        let second = directory.path().join("existing.wav");
+        fs::write(&second, TEST_WAV).unwrap();
+        let mut playback = Playback::new(INITIAL_VOLUME);
+
+        let (change, notice) =
+            playback.replace_queue(vec![first.clone(), second], 0, Navigation::Pause);
+        assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.len() == 2));
+        assert!(notice.contains("missing"));
+        assert_eq!(playback.current_index(), Some(1));
+        assert!(!playback.is_stopped());
+        assert!(playback.output.is_none());
+
+        let (change, notice) = playback.replace_queue(vec![first], 0, Navigation::Pause);
+        assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.len() == 1));
+        assert!(notice.contains("missing"));
+        assert_eq!(playback.current_index(), None);
+        assert!(playback.is_stopped());
+
+        let (change, notice) = playback.replace_queue(Vec::new(), 0, Navigation::Pause);
+        assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.is_empty()));
+        assert!(notice.is_empty());
+        assert!(playback.into_session().unwrap().paths.is_empty());
     }
 
     #[test]

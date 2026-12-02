@@ -1,0 +1,143 @@
+import { Button, ComboBox, LineEdit, ListView } from "std-widgets.slint";
+
+export enum PlaylistAction { refresh, select, create, update, rename, load }
+
+enum NameForm { closed, create, rename }
+
+export component PlaylistsPanel inherits Rectangle {
+    in property <[string]> names;
+    in property <[string]> tracks;
+    in property <bool> busy;
+    in property <bool> can-save;
+    in property <string> message;
+    in property <bool> error;
+    in-out property <int> selected-index;
+    out property <bool> editing-name: root.form != NameForm.closed;
+    callback action(PlaylistAction, string);
+
+    private property <NameForm> form;
+    private property <string> name;
+    private property <bool> has-selection: root.selected-index >= 0
+        && root.selected-index < root.names.length;
+
+    public function create-from-queue() {
+        root.name = "";
+        root.form = NameForm.create;
+    }
+
+    public function close-form() {
+        root.form = NameForm.closed;
+    }
+
+    public function reset-scroll() {
+        tracks-list.content-y = 0px;
+    }
+
+    function submit-name() {
+        if !root.busy && (root.form == NameForm.rename || root.can-save) {
+            root.action(root.form == NameForm.rename ? PlaylistAction.rename : PlaylistAction.create, root.name);
+        }
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+
+        if root.editing-name : HorizontalLayout {
+            spacing: 8px;
+            LineEdit {
+                accessible-label: "Playlist name";
+                placeholder-text: "Playlist name";
+                enabled: !root.busy;
+                text <=> root.name;
+                init => { self.focus(); }
+                accepted(_) => { root.submit-name(); }
+            }
+            Button {
+                text: root.form == NameForm.rename ? "Rename" : "Save playlist";
+                primary: true;
+                enabled: !root.busy && (root.form == NameForm.rename || root.can-save);
+                clicked => { root.submit-name(); }
+            }
+            Button {
+                text: "Cancel";
+                enabled: !root.busy;
+                clicked => { root.close-form(); }
+            }
+        }
+
+        if !root.editing-name && root.names.length > 0 : HorizontalLayout {
+            spacing: 8px;
+            ComboBox {
+                accessible-label: "Saved playlists";
+                enabled: !root.busy;
+                model: root.names;
+                min-width: 104px;
+                current-index <=> root.selected-index;
+                selected(_) => { root.action(PlaylistAction.select, ""); }
+            }
+            Button {
+                text: "Load queue";
+                primary: true;
+                enabled: root.has-selection && !root.busy;
+                clicked => { root.action(PlaylistAction.load, ""); }
+            }
+            Button {
+                text: "Update from queue";
+                enabled: root.has-selection && !root.busy;
+                clicked => { root.action(PlaylistAction.update, ""); }
+            }
+            Button {
+                text: "Rename…";
+                enabled: root.has-selection && !root.busy;
+                clicked => {
+                    root.name = root.names[root.selected-index];
+                    root.form = NameForm.rename;
+                }
+            }
+        }
+
+        if root.message != "" : Text {
+            text: root.message;
+            color: root.error ? #ffb7bf : #a4ddce;
+            font-size: 12px;
+            min-width: 0px;
+            overflow: elide;
+        }
+
+        if !root.has-selection && !root.editing-name && root.message == "" : Text {
+            text: root.busy ? "Loading playlists…" : "Save the current queue to create a playlist.";
+            color: #a9b3d1;
+            vertical-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.has-selection && root.tracks.length == 0 && !root.editing-name : Text {
+            text: "This playlist is empty.";
+            color: #a9b3d1;
+            vertical-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        tracks-list := ListView {
+            visible: root.has-selection && root.tracks.length > 0;
+            min-height: 0px;
+            max-height: self.visible ? 100000px : 0px;
+            vertical-stretch: self.visible ? 1 : 0;
+            accessible-label: "Playlist tracks";
+            for track[index] in root.tracks : Rectangle {
+                width: parent.width;
+                height: 31px;
+                border-radius: 6px;
+                background: Math.mod(index, 2) == 0 ? #1d2538 : transparent;
+                Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: track;
+                    color: #d9def0;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

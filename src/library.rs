@@ -282,15 +282,7 @@ fn edit_folders(
         edit(folders);
         return Err(io::Error::other("No configuration directory."));
     };
-    let parent = config.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    fs::create_dir_all(parent)?;
-    // Lock a separate file so atomically replacing the settings does not replace the lock.
-    let lock = fs::File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(config.with_extension("lock"))?;
-    lock.lock()?;
+    let _lock = settings::lock_config(config)?;
     let mut saved = match load_folders(config) {
         Ok(saved) => saved,
         Err(error) if error.kind() == io::ErrorKind::InvalidData => folders.clone(),

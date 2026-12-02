@@ -3,6 +3,7 @@ mod audio;
 mod desktop;
 mod library;
 mod metadata;
+mod playlists;
 mod settings;
 
 use std::{
@@ -71,11 +72,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     connect_controls(&window, &commands);
     let library = library::connect(&window, &commands)?;
+    let playlists = playlists::connect(&window, &commands)?;
     #[cfg(target_os = "linux")]
     let desktop = desktop::connect(&window, &commands);
 
     let result = window.run();
     let _ = commands.send(Command::Shutdown);
+    playlists.shutdown();
     #[cfg(target_os = "linux")]
     if let Some(desktop) = desktop {
         desktop.shutdown();

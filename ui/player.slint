@@ -1,4 +1,8 @@
 import { Button, ComboBox, LineEdit, ListView, Palette, Slider } from "std-widgets.slint";
+import { PlaylistsPanel, PlaylistAction } from "playlists.slint";
+export { PlaylistAction }
+
+enum PlayerTab { queue, library, playlists }
 
 export struct LibraryRow {
     title: string,
@@ -139,6 +143,12 @@ export component PlayerWindow inherits Window {
     in property <bool> library-scanning;
     in property <string> library-notice;
     in-out property <string> library-query;
+    in property <[string]> playlist-names;
+    in property <[string]> playlist-tracks;
+    in-out property <int> playlist-index: -1;
+    in property <bool> playlists-busy;
+    in property <string> playlist-message;
+    in property <bool> playlist-error;
     in property <int> current-track: -1;
     in property <float> playback-position;
     in property <float> track-duration;
@@ -154,7 +164,10 @@ export component PlayerWindow inherits Window {
     in-out property <float> volume;
     private property <float> seek-position;
     private property <bool> editing-position;
-    private property <bool> show-library;
+    private property <PlayerTab> active-tab;
+    private property <bool> show-queue: root.active-tab == PlayerTab.queue;
+    private property <bool> show-library: root.active-tab == PlayerTab.library;
+    private property <bool> show-playlists: root.active-tab == PlayerTab.playlists;
     private property <int> folder-index;
     private property <bool> has-track: root.current-track >= 0;
     private property <color> text-color: #f3f4ff;
@@ -178,6 +191,7 @@ export component PlayerWindow inherits Window {
     callback search-library();
     callback play-library-track(int);
     callback add-library-track(int);
+    callback playlist-action(PlaylistAction, string);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
@@ -199,13 +213,26 @@ export component PlayerWindow inherits Window {
     }
 
     public function reveal-current-track() {
-        if root.has-track && !root.show-library {
+        if root.has-track && root.show-queue {
             queue-list.ensure-row-visible(root.current-track, ScrollBehavior.instant);
         }
     }
 
     public function reset-library-scroll() {
         library-list.content-y = 0px;
+    }
+
+    public function show-queue-tab() {
+        root.active-tab = PlayerTab.queue;
+        root.reveal-current-track();
+    }
+
+    public function close-playlist-form() {
+        playlists-panel.close-form();
+    }
+
+    public function reset-playlist-scroll() {
+        playlists-panel.reset-scroll();
     }
 
     pure function timestamp(seconds: float) -> string {
@@ -238,7 +265,7 @@ export component PlayerWindow inherits Window {
         }
 
         Rectangle {
-            height: root.show-library ? 144px : 200px;
+            height: root.show-queue ? 200px : 144px;
             background: #1a2032;
             border-width: 1px;
             border-color: #303952;
@@ -249,7 +276,7 @@ export component PlayerWindow inherits Window {
                 spacing: 24px;
 
                 Rectangle {
-                    width: root.show-library ? 112px : 168px;
+                    width: root.show-queue ? 168px : 112px;
                     height: self.width;
                     background: #151b2a;
                     border-radius: 18px;
@@ -269,10 +296,10 @@ export component PlayerWindow inherits Window {
 
                 VerticalLayout {
                     alignment: center;
-                    spacing: root.show-library ? 7px : 12px;
+                    spacing: root.show-queue ? 12px : 7px;
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    if root.playing && !root.show-library : Text {
+                    if root.playing && root.show-queue : Text {
                         text: "Now playing";
                         color: #9dcbfa;
                         font-size: 13px;
@@ -281,7 +308,7 @@ export component PlayerWindow inherits Window {
                     Text {
                         text: root.has-track ? root.track-title : "Open audio files";
                         color: root.text-color;
-                        font-size: root.show-library ? 24px : 30px;
+                        font-size: root.show-queue ? 30px : 24px;
                         font-weight: 700;
                         overflow: elide;
                         min-width: 0px;
@@ -404,32 +431,45 @@ export component PlayerWindow inherits Window {
                     spacing: 8px;
                     Button {
                         text: root.queue-rows.length == 0 ? "Queue" : "Queue (\{root.queue-rows.length})";
-                        primary: !root.show-library;
+                        primary: root.show-queue;
                         min-width: 72px;
-                        clicked => {
-                            root.show-library = false;
-                            root.reveal-current-track();
-                        }
+                        clicked => { root.show-queue-tab(); }
                     }
                     Button {
                         text: "Library";
                         primary: root.show-library;
                         min-width: 72px;
-                        clicked => { root.show-library = true; }
+                        clicked => { root.active-tab = PlayerTab.library; }
+                    }
+                    Button {
+                        text: "Playlists";
+                        primary: root.show-playlists;
+                        clicked => {
+                            if !root.show-playlists {
+                                root.active-tab = PlayerTab.playlists;
+                                root.playlist-action(PlaylistAction.refresh, "");
+                            }
+                        }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    if !root.show-library : Button {
+                    if root.show-queue : Button {
                         text: "Shuffle";
                         accessible-checkable: true;
                         accessible-checked: root.shuffle;
                         primary: root.shuffle;
                         clicked => { root.toggle-shuffle(); }
                     }
-                    if !root.show-library : Button {
+                    if root.show-queue : Button {
                         text: root.repeat-mode == 1 ? "Repeat all" : (root.repeat-mode == 2 ? "Repeat one" : "Repeat off");
                         min-width: 108px;
                         primary: root.repeat-mode != 0;
                         clicked => { root.cycle-repeat(); }
+                    }
+                    if root.show-playlists : Button {
+                        text: "Save queue as…";
+                        enabled: root.queue-rows.length > 0 && !root.playlists-busy
+                            && !playlists-panel.editing-name;
+                        clicked => { playlists-panel.create-from-queue(); }
                     }
                     if root.show-library : Text {
                         text: root.library-scanning ? "Scanning folders…"
@@ -439,14 +479,14 @@ export component PlayerWindow inherits Window {
                         vertical-alignment: center;
                     }
                 }
-                if !root.show-library && root.queue-rows.length == 0 : Text {
+                if root.show-queue && root.queue-rows.length == 0 : Text {
                     text: "Open files or add tracks from the library.";
                     color: root.subdued;
                     vertical-stretch: 1;
                     vertical-alignment: center;
                 }
                 queue-list := ListView {
-                    visible: !root.show-library && root.queue-rows.length > 0;
+                    visible: root.show-queue && root.queue-rows.length > 0;
                     min-height: 0px;
                     max-height: self.visible ? 100000px : 0px;
                     vertical-stretch: self.visible ? 1 : 0;
@@ -559,6 +599,20 @@ export component PlayerWindow inherits Window {
                             clicked => { root.add-library-track(index); }
                         }
                     }
+                }
+                playlists-panel := PlaylistsPanel {
+                    visible: root.show-playlists;
+                    min-height: 0px;
+                    max-height: self.visible ? 100000px : 0px;
+                    vertical-stretch: self.visible ? 1 : 0;
+                    names: root.playlist-names;
+                    tracks: root.playlist-tracks;
+                    selected-index <=> root.playlist-index;
+                    busy: root.playlists-busy;
+                    can-save: root.queue-rows.length > 0;
+                    message: root.playlist-message;
+                    error: root.playlist-error;
+                    action(action, name) => { root.playlist-action(action, name); }
                 }
             }
         }
