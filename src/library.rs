@@ -132,7 +132,7 @@ fn connect_library_actions(
     });
 
     let weak = window.as_weak();
-    let playback = playback.clone();
+    let play = playback.clone();
     window.on_play_library_track(move |row| {
         let Some(window) = weak.upgrade() else { return };
         let model = window.get_library_tracks();
@@ -144,7 +144,20 @@ fn connect_library_actions(
                 .iter()
                 .map(|&index| model.catalog.tracks[index].path.clone())
                 .collect();
-            dispatch(&window, &playback, Command::Open { paths, start });
+            dispatch(&window, &play, Command::Open { paths, start });
+        }
+    });
+
+    let weak = window.as_weak();
+    let playback = playback.clone();
+    window.on_add_library_track(move |row| {
+        let Some(window) = weak.upgrade() else { return };
+        let model = window.get_library_tracks();
+        if let (Ok(row), Some(model)) = (usize::try_from(row), library_model(&model))
+            && let Some(&index) = model.matches.get(row)
+        {
+            let path = model.catalog.tracks[index].path.clone();
+            dispatch(&window, &playback, Command::Append(path));
         }
     });
 }

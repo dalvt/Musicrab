@@ -5,6 +5,11 @@ export struct LibraryRow {
     subtitle: string,
 }
 
+export struct QueueRow {
+    id: int,
+    title: string,
+}
+
 component RecordArtwork inherits Rectangle {
     in property <bool> playing;
     border-radius: 18px;
@@ -128,7 +133,7 @@ export component PlayerWindow inherits Window {
     in property <string> track-artist;
     in property <string> track-album;
     in property <image> track-cover;
-    in property <[string]> queue-titles;
+    in property <[QueueRow]> queue-rows;
     in property <[LibraryRow]> library-tracks;
     in property <[string]> library-folders;
     in property <bool> library-scanning;
@@ -140,6 +145,10 @@ export component PlayerWindow inherits Window {
     in property <bool> playing;
     in property <bool> dialog-open;
     in property <bool> playback-stopped: true;
+    in property <bool> can-go-previous;
+    in property <bool> can-go-next;
+    in property <bool> shuffle;
+    in property <int> repeat-mode;
     in property <int> track-revision;
     in property <string> error-message;
     in-out property <float> volume;
@@ -156,6 +165,10 @@ export component PlayerWindow inherits Window {
     callback previous-track;
     callback next-track;
     callback play-track(int);
+    callback move-queue-track(int, bool);
+    callback remove-queue-track(int);
+    callback toggle-shuffle();
+    callback cycle-repeat();
     callback seek(float);
     callback set-playback-volume(float);
     callback desktop-state-changed();
@@ -164,6 +177,7 @@ export component PlayerWindow inherits Window {
     callback refresh-library();
     callback search-library();
     callback play-library-track(int);
+    callback add-library-track(int);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
@@ -291,7 +305,7 @@ export component PlayerWindow inherits Window {
                         Button {
                             text: "Previous";
                             min-height: 36px;
-                            enabled: root.current-track > 0;
+                            enabled: root.can-go-previous;
                             clicked => { root.previous-track(); }
                         }
                         Button {
@@ -304,7 +318,7 @@ export component PlayerWindow inherits Window {
                         Button {
                             text: "Next";
                             min-height: 36px;
-                            enabled: root.current-track + 1 < root.queue-titles.length;
+                            enabled: root.can-go-next;
                             clicked => { root.next-track(); }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -389,7 +403,7 @@ export component PlayerWindow inherits Window {
                     height: 30px;
                     spacing: 8px;
                     Button {
-                        text: "Queue";
+                        text: root.queue-rows.length == 0 ? "Queue" : "Queue (\{root.queue-rows.length})";
                         primary: !root.show-library;
                         min-width: 72px;
                         clicked => {
@@ -404,11 +418,18 @@ export component PlayerWindow inherits Window {
                         clicked => { root.show-library = true; }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    if !root.show-library && root.queue-titles.length > 0 : Text {
-                        text: root.queue-titles.length == 1 ? "1 track" : "\{root.queue-titles.length} tracks";
-                        color: root.subdued;
-                        font-size: 12px;
-                        vertical-alignment: center;
+                    if !root.show-library : Button {
+                        text: "Shuffle";
+                        accessible-checkable: true;
+                        accessible-checked: root.shuffle;
+                        primary: root.shuffle;
+                        clicked => { root.toggle-shuffle(); }
+                    }
+                    if !root.show-library : Button {
+                        text: root.repeat-mode == 1 ? "Repeat all" : (root.repeat-mode == 2 ? "Repeat one" : "Repeat off");
+                        min-width: 108px;
+                        primary: root.repeat-mode != 0;
+                        clicked => { root.cycle-repeat(); }
                     }
                     if root.show-library : Text {
                         text: root.library-scanning ? "Scanning folders…"
@@ -418,23 +439,46 @@ export component PlayerWindow inherits Window {
                         vertical-alignment: center;
                     }
                 }
-                if !root.show-library && root.queue-titles.length == 0 : Text {
-                    text: "Select multiple files to play them in order.";
+                if !root.show-library && root.queue-rows.length == 0 : Text {
+                    text: "Open files or add tracks from the library.";
                     color: root.subdued;
                     vertical-stretch: 1;
                     vertical-alignment: center;
                 }
                 queue-list := ListView {
-                    visible: !root.show-library && root.queue-titles.length > 0;
+                    visible: !root.show-library && root.queue-rows.length > 0;
                     min-height: 0px;
                     max-height: self.visible ? 100000px : 0px;
                     vertical-stretch: self.visible ? 1 : 0;
                     accessible-label: "Playback queue";
-                    for track[index] in root.queue-titles : TrackRow {
+                    for track[index] in root.queue-rows : HorizontalLayout {
                         width: parent.width;
-                        track-title: track;
-                        current: index == root.current-track;
-                        activated => { root.play-track(index); }
+                        height: 39px;
+                        spacing: 4px;
+                        TrackRow {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            track-title: track.title;
+                            current: index == root.current-track;
+                            activated => { root.play-track(track.id); }
+                        }
+                        Button {
+                            text: "↑";
+                            accessible-label: "Move \{track.title} up";
+                            enabled: index > 0;
+                            clicked => { root.move-queue-track(track.id, true); }
+                        }
+                        Button {
+                            text: "↓";
+                            accessible-label: "Move \{track.title} down";
+                            enabled: index + 1 < root.queue-rows.length;
+                            clicked => { root.move-queue-track(track.id, false); }
+                        }
+                        Button {
+                            text: "Remove";
+                            accessible-label: "Remove \{track.title} from queue";
+                            clicked => { root.remove-queue-track(track.id); }
+                        }
                     }
                 }
                 if root.show-library : HorizontalLayout {
@@ -497,12 +541,23 @@ export component PlayerWindow inherits Window {
                     max-height: self.visible ? 100000px : 0px;
                     vertical-stretch: self.visible ? 1 : 0;
                     accessible-label: "Library tracks";
-                    for track[index] in root.library-tracks : TrackRow {
+                    for track[index] in root.library-tracks : HorizontalLayout {
                         width: parent.width;
-                        two-lines: true;
-                        track-title: track.title;
-                        track-subtitle: track.subtitle;
-                        activated => { root.play-library-track(index); }
+                        height: 46px;
+                        spacing: 4px;
+                        TrackRow {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            two-lines: true;
+                            track-title: track.title;
+                            track-subtitle: track.subtitle;
+                            activated => { root.play-library-track(index); }
+                        }
+                        Button {
+                            text: "Add";
+                            accessible-label: "Add \{track.title} to queue";
+                            clicked => { root.add-library-track(index); }
+                        }
                     }
                 }
             }

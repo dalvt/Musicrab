@@ -16,7 +16,7 @@ use std::{
     thread,
 };
 
-use audio::{Command, Navigation, Update};
+use audio::{Command, Direction, Navigation, QueueChange, TrackChange, Update};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak,
 };
@@ -34,6 +34,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let window = PlayerWindow::new()?;
     window.set_volume(initial_volume * 100.0);
+    window.set_queue_rows(ModelRc::new(VecModel::<QueueRow>::default()));
 
     let (commands, receiver) = mpsc::channel();
     let (metadata_requests, metadata_receiver) = mpsc::channel();
@@ -48,9 +49,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .name("musicrab-audio".into())
         .spawn(move || {
             audio::run(receiver, initial_volume, paths, |update| {
-                let request = update.track_changed.as_ref().map(|entry| MetadataRequest {
-                    revision: revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
-                    path: entry.path.clone(),
+                let request = update.track_change.as_ref().and_then(|change| {
+                    let revision = revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                    match change {
+                        TrackChange::Selected(entry) => Some(MetadataRequest {
+                            revision,
+                            path: entry.path.clone(),
+                        }),
+                        TrackChange::Cleared => None,
+                    }
                 });
                 if weak_window
                     .upgrade_in_event_loop(move |window| update_window(window, update))
@@ -123,9 +130,11 @@ fn show_metadata(window: PlayerWindow, tags: metadata::TrackMetadata) {
         window.set_track_title(title.into());
     }
     if let Ok(index) = usize::try_from(window.get_current_track()) {
-        window
-            .get_queue_titles()
-            .set_row_data(index, window.get_track_title());
+        let rows = window.get_queue_rows();
+        if let Some(mut row) = rows.row_data(index) {
+            row.title = window.get_track_title();
+            rows.set_row_data(index, row);
+        }
     }
     window.set_track_artist(tags.artist.into());
     window.set_track_album(tags.album.into());
@@ -186,11 +195,46 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
 
     let weak_window = window.as_weak();
     let track_commands = commands.clone();
-    window.on_play_track(move |index| {
-        if let Some(window) = weak_window.upgrade()
-            && let Ok(index) = usize::try_from(index)
-        {
-            dispatch(&window, &track_commands, Command::PlayTrack(index));
+    window.on_play_track(move |id| {
+        if let Some(window) = weak_window.upgrade() {
+            dispatch(&window, &track_commands, Command::PlayTrack(id));
+        }
+    });
+
+    let weak_window = window.as_weak();
+    let track_commands = commands.clone();
+    window.on_move_queue_track(move |id, up| {
+        if let Some(window) = weak_window.upgrade() {
+            let direction = if up {
+                Direction::Previous
+            } else {
+                Direction::Next
+            };
+            dispatch(&window, &track_commands, Command::MoveTrack(id, direction));
+        }
+    });
+
+    let weak_window = window.as_weak();
+    let track_commands = commands.clone();
+    window.on_remove_queue_track(move |id| {
+        if let Some(window) = weak_window.upgrade() {
+            dispatch(&window, &track_commands, Command::RemoveTrack(id));
+        }
+    });
+
+    let weak_window = window.as_weak();
+    let shuffle_commands = commands.clone();
+    window.on_toggle_shuffle(move || {
+        if let Some(window) = weak_window.upgrade() {
+            dispatch(&window, &shuffle_commands, Command::ToggleShuffle);
+        }
+    });
+
+    let weak_window = window.as_weak();
+    let repeat_commands = commands.clone();
+    window.on_cycle_repeat(move || {
+        if let Some(window) = weak_window.upgrade() {
+            dispatch(&window, &repeat_commands, Command::CycleRepeat);
         }
     });
 
@@ -243,20 +287,44 @@ fn dispatch(window: &PlayerWindow, commands: &Sender<Command>, command: Command)
     }
 }
 
+fn update_queue(window: &PlayerWindow, change: QueueChange) {
+    let model = window.get_queue_rows();
+    let rows = model
+        .as_any()
+        .downcast_ref::<VecModel<QueueRow>>()
+        .expect("the queue uses a VecModel");
+    let row = |(id, title): (i32, String)| QueueRow {
+        id,
+        title: title.into(),
+    };
+    match change {
+        QueueChange::Replace(entries) => {
+            rows.set_vec(entries.into_iter().map(row).collect::<Vec<_>>())
+        }
+        QueueChange::Append(id, title) => rows.push(row((id, title))),
+        QueueChange::Swap(from, to) => rows.swap(from, to),
+        QueueChange::Remove(index) => {
+            rows.remove(index);
+        }
+    }
+}
+
 fn update_window(window: PlayerWindow, update: Update) {
     let current_track = update
         .current_track
         .and_then(|index| i32::try_from(index).ok())
         .unwrap_or(-1);
-    let track_changed = update.track_changed.is_some();
-    if let Some(titles) = update.queue_titles {
-        let titles = titles.into_iter().map(Into::into).collect::<Vec<_>>();
-        window.set_queue_titles(ModelRc::new(VecModel::from(titles)));
+    let track_changed = update.track_change.is_some();
+    if let Some(change) = update.queue_change {
+        update_queue(&window, change);
     }
     window.set_current_track(current_track);
-    if let Some(track) = update.track_changed {
+    if let Some(change) = update.track_change {
         window.set_track_revision(window.get_track_revision().wrapping_add(1));
-        window.set_track_title(track.title.into());
+        window.set_track_title(match change {
+            TrackChange::Selected(track) => track.title.into(),
+            TrackChange::Cleared => Default::default(),
+        });
         window.set_track_artist(Default::default());
         window.set_track_album(Default::default());
         window.set_track_cover(Image::default());
@@ -269,6 +337,10 @@ fn update_window(window: PlayerWindow, update: Update) {
     window.set_playback_position(update.position.as_secs_f32());
     window.set_playing(update.playing);
     window.set_playback_stopped(update.stopped);
+    window.set_can_go_previous(update.can_go_previous);
+    window.set_can_go_next(update.can_go_next);
+    window.set_shuffle(update.shuffle);
+    window.set_repeat_mode(update.repeat as i32);
     if update.seek_finished || track_changed {
         window.invoke_finish_seek();
     }

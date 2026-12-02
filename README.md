@@ -9,6 +9,15 @@ cannot be opened while advancing, Musicrab shows a message and tries the next
 track in that direction. **Play**, **Pause**, seek, and volume affect the current
 track.
 
+In **Queue**, use the arrow buttons to move a track or **Remove** to take it
+out of the queue. Moving a track keeps the current playback position. If you
+remove the current track, playback switches to a playable neighbor in the
+current playback order.
+
+**Shuffle** changes playback order while keeping the displayed queue order.
+The repeat button cycles through **Repeat off**, **Repeat all**, and
+**Repeat one**. Shuffle and repeat settings are saved with the queue.
+
 Musicrab shows the current track's title, artist, album, and embedded JPEG or
 PNG cover when available. It reads tags as tracks become current and updates
 their titles in the queue. Files without a title or cover use the filename or
@@ -30,7 +39,9 @@ Use **Refresh** to find new or removed files, or **Remove folder** to stop
 including a directory in the library.
 
 Search by title, artist, album, or filename. Selecting a result starts playback
-at that track with the displayed results as the new queue.
+at that track with the displayed results as the new queue. Use **Add** beside a
+result to append it to the current queue. Adding to an empty queue selects the
+first playable track and leaves playback paused.
 
 ## Run on Fedora
 

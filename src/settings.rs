@@ -9,15 +9,19 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio::INITIAL_VOLUME;
+use crate::audio::{INITIAL_VOLUME, RepeatMode};
 
 const SESSION_FILE: &str = "playback-session.json";
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
 pub struct PlaybackSession {
     pub paths: Vec<OsString>,
-    pub current_track: usize,
+    pub current_track: Option<usize>,
     pub position: Duration,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub repeat: RepeatMode,
 }
 
 impl PlaybackSession {
@@ -124,8 +128,10 @@ mod tests {
         let second = directory.path().join("track.wav").into_os_string();
         let session = PlaybackSession {
             paths: vec![first.clone(), second, first],
-            current_track: 1,
+            current_track: Some(1),
             position: Duration::from_nanos(8_123_456_789),
+            shuffle: true,
+            repeat: RepeatMode::All,
         };
 
         assert_eq!(PlaybackSession::load_from(&file).unwrap(), None);
@@ -136,6 +142,16 @@ mod tests {
             PlaybackSession::load_from(&file).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn sessions_without_playback_modes_restore_with_modes_off() {
+        let bytes = br#"{"paths":[],"current_track":0,"position":{"secs":1,"nanos":0}}"#;
+        let session: PlaybackSession = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(session.current_track, Some(0));
+        assert_eq!(session.position, Duration::from_secs(1));
+        assert!(!session.shuffle);
+        assert_eq!(session.repeat, RepeatMode::Off);
     }
 
     #[test]

@@ -4,12 +4,12 @@ use std::{
 };
 
 use futures_lite::future;
-use mpris_server::{Metadata, PlaybackStatus, Player, Time, TrackId, zbus};
-use slint::{ComponentHandle, Model, SharedString, Weak};
+use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player, Time, TrackId, zbus};
+use slint::{ComponentHandle, SharedString, Weak};
 
 use crate::{
     PlayerWindow,
-    audio::{Command, Navigation},
+    audio::{Command, Navigation, RepeatMode},
 };
 
 pub struct DesktopService {
@@ -77,6 +77,18 @@ async fn run(
     player.connect_previous(forward(&commands, || {
         Command::PreviousTrack(Navigation::PreservePlaybackState)
     }));
+    let shuffle_commands = commands.clone();
+    player.connect_set_shuffle(move |_, enabled| {
+        let _ = shuffle_commands.send(Command::SetShuffle(enabled));
+    });
+    player.connect_set_loop_status(move |_, status| {
+        let repeat = match status {
+            LoopStatus::None => RepeatMode::Off,
+            LoopStatus::Playlist => RepeatMode::All,
+            LoopStatus::Track => RepeatMode::One,
+        };
+        let _ = commands.send(Command::SetRepeat(repeat));
+    });
     player.connect_set_volume(move |_, volume| {
         if volume.is_finite() {
             let volume = volume.clamp(0.0, 1.0) as f32;
@@ -116,6 +128,8 @@ async fn publish_state(
         player.set_can_pause(previous_track.is_some()).await?;
         player.set_can_go_previous(state.can_go_previous).await?;
         player.set_can_go_next(state.can_go_next).await?;
+        player.set_shuffle(state.shuffle).await?;
+        player.set_loop_status(state.loop_status).await?;
         player.set_volume(state.volume).await?;
         player.set_playback_status(state.playback_status).await?;
     }
@@ -135,6 +149,8 @@ struct DesktopState {
     playback_status: PlaybackStatus,
     can_go_previous: bool,
     can_go_next: bool,
+    shuffle: bool,
+    loop_status: LoopStatus,
     volume: f64,
 }
 
@@ -158,9 +174,14 @@ impl From<&PlayerWindow> for DesktopState {
             }),
             position: time_from_seconds(window.get_playback_position()),
             playback_status,
-            can_go_previous: track_index.is_some_and(|index| index > 0),
-            can_go_next: track_index
-                .is_some_and(|index| index + 1 < window.get_queue_titles().row_count()),
+            can_go_previous: window.get_can_go_previous(),
+            can_go_next: window.get_can_go_next(),
+            shuffle: window.get_shuffle(),
+            loop_status: match window.get_repeat_mode() {
+                mode if mode == RepeatMode::All as i32 => LoopStatus::Playlist,
+                mode if mode == RepeatMode::One as i32 => LoopStatus::Track,
+                _ => LoopStatus::None,
+            },
             volume: f64::from(window.get_volume()) / 100.0,
         }
     }

@@ -7,6 +7,7 @@ use std::{
 };
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use serde::{Deserialize, Serialize};
 
 use crate::settings::PlaybackSession;
 
@@ -19,10 +20,19 @@ pub enum Command {
         paths: Vec<PathBuf>,
         start: usize,
     },
-    PlayTrack(usize),
+    Append(PathBuf),
+    PlayTrack(i32),
+    MoveTrack(i32, Direction),
+    RemoveTrack(i32),
     PreviousTrack(Navigation),
     NextTrack(Navigation),
     TogglePlayback,
+    ToggleShuffle,
+    CycleRepeat,
+    #[cfg(target_os = "linux")]
+    SetShuffle(bool),
+    #[cfg(target_os = "linux")]
+    SetRepeat(RepeatMode),
     #[cfg(target_os = "linux")]
     Play,
     #[cfg(target_os = "linux")]
@@ -36,32 +46,69 @@ pub enum Command {
 
 pub enum Navigation {
     Play,
-    #[cfg(target_os = "linux")]
     PreservePlaybackState,
+    Pause,
+}
+
+pub enum Direction {
+    Previous,
+    Next,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(i32)]
+pub enum RepeatMode {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+pub enum QueueChange {
+    Replace(Vec<(i32, String)>),
+    Append(i32, String),
+    Swap(usize, usize),
+    Remove(usize),
+}
+
+pub enum TrackChange {
+    Selected(QueueEntry),
+    Cleared,
 }
 
 pub struct Update {
-    pub queue_titles: Option<Vec<String>>,
+    pub queue_change: Option<QueueChange>,
     pub current_track: Option<usize>,
-    pub track_changed: Option<QueueEntry>,
+    pub track_change: Option<TrackChange>,
     pub position: Duration,
     pub duration: Option<Duration>,
     pub playing: bool,
     pub stopped: bool,
+    pub can_go_previous: bool,
+    pub can_go_next: bool,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
     pub seek_finished: bool,
     pub notice: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct QueueEntry {
+    id: i32,
     pub path: PathBuf,
     pub title: String,
 }
 
-impl From<PathBuf> for QueueEntry {
-    fn from(path: PathBuf) -> Self {
+impl QueueEntry {
+    fn new(id: i32, path: PathBuf) -> Self {
+        let path = if path.is_relative() {
+            std::path::absolute(&path).unwrap_or(path)
+        } else {
+            path
+        };
         let title = title_from_path(&path);
-        Self { path, title }
+        Self { id, path, title }
     }
 }
 
@@ -97,6 +144,10 @@ struct Output {
 
 struct Playback {
     queue: Vec<QueueEntry>,
+    next_id: i32,
+    save_session: bool,
+    shuffled: Option<Vec<usize>>,
+    repeat: RepeatMode,
     track: Option<Track>,
     output: Option<Output>,
     volume: f32,
@@ -106,6 +157,10 @@ impl Playback {
     fn new(volume: f32) -> Self {
         Self {
             queue: Vec::new(),
+            next_id: 0,
+            save_session: false,
+            shuffled: None,
+            repeat: RepeatMode::Off,
             track: None,
             output: None,
             volume,
@@ -116,18 +171,8 @@ impl Playback {
         &mut self,
         paths: Vec<PathBuf>,
         start: usize,
-    ) -> (Option<Vec<String>>, String) {
-        let queue: Vec<_> = paths
-            .into_iter()
-            .map(|path| {
-                let path = if path.is_relative() {
-                    std::path::absolute(&path).unwrap_or(path)
-                } else {
-                    path
-                };
-                QueueEntry::from(path)
-            })
-            .collect();
+    ) -> (Option<QueueChange>, String) {
+        let queue: Vec<_> = paths.into_iter().map(|path| self.entry(path)).collect();
         let (decoded, notice) = find_track(&queue, start..queue.len());
         let Some(decoded) = decoded else {
             return (None, notice);
@@ -136,41 +181,54 @@ impl Playback {
             return (None, error);
         }
         self.queue = queue;
-        (Some(self.queue_titles()), notice)
+        self.rebuild_order();
+        (Some(self.queue_replaced()), notice)
     }
 
-    fn restore(&mut self, session: PlaybackSession) -> (Option<Vec<String>>, String) {
-        let queue: Vec<_> = session
+    fn restore(&mut self, session: PlaybackSession) -> (Option<QueueChange>, String) {
+        self.queue = session
             .paths
             .into_iter()
-            .map(PathBuf::from)
-            .map(QueueEntry::from)
+            .map(|path| self.entry(path.into()))
             .collect();
-        let start = session.current_track.min(queue.len());
-        let indices = (start..queue.len()).chain((0..start).rev());
-        let (decoded, notice) = find_track(&queue, indices);
-        let Some(decoded) = decoded else {
-            return (None, notice);
-        };
+        let start = session
+            .current_track
+            .unwrap_or_default()
+            .min(self.queue.len());
+        let indices = (start..self.queue.len()).chain((0..start).rev());
+        let (decoded, notice) = find_track(&self.queue, indices);
+        if let Some(decoded) = decoded {
+            let duration = decoded.source.total_duration();
+            let position = if Some(decoded.index) == session.current_track {
+                duration.map_or(session.position, |duration| session.position.min(duration))
+            } else {
+                Duration::ZERO
+            };
+            self.track = Some(Track {
+                index: decoded.index,
+                duration,
+                start_position: position,
+                finished: false,
+            });
+            self.save_session = true;
+        }
+        self.shuffled = session.shuffle.then(Vec::new);
+        self.rebuild_order();
+        self.repeat = session.repeat;
+        (Some(self.queue_replaced()), notice)
+    }
 
-        let duration = decoded.source.total_duration();
-        let position = if decoded.index == session.current_track {
-            duration.map_or(session.position, |duration| session.position.min(duration))
-        } else {
-            Duration::ZERO
-        };
-        self.queue = queue;
-        self.track = Some(Track {
-            index: decoded.index,
-            duration,
-            start_position: position,
-            finished: false,
-        });
-        (Some(self.queue_titles()), notice)
+    fn entry(&mut self, path: PathBuf) -> QueueEntry {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        QueueEntry::new(id, path)
     }
 
     fn into_session(self) -> Option<PlaybackSession> {
-        let current_track = self.track.as_ref()?.index;
+        if !self.save_session {
+            return None;
+        }
+        let current_track = self.current_index();
         let position = self.position();
         let paths = self
             .queue
@@ -181,17 +239,156 @@ impl Playback {
             paths,
             current_track,
             position,
+            shuffle: self.shuffled.is_some(),
+            repeat: self.repeat,
         })
     }
 
-    fn queue_titles(&self) -> Vec<String> {
-        self.queue.iter().map(|entry| entry.title.clone()).collect()
+    fn queue_replaced(&self) -> QueueChange {
+        QueueChange::Replace(
+            self.queue
+                .iter()
+                .map(|entry| (entry.id, entry.title.clone()))
+                .collect(),
+        )
+    }
+
+    fn current_index(&self) -> Option<usize> {
+        self.track.as_ref().map(|track| track.index)
+    }
+
+    fn active_entry(&self) -> Option<&QueueEntry> {
+        self.current_index().map(|index| &self.queue[index])
+    }
+
+    fn index_of(&self, id: i32) -> Option<usize> {
+        self.queue.iter().position(|entry| entry.id == id)
+    }
+
+    fn append(&mut self, path: PathBuf) -> (QueueChange, String) {
+        let entry = self.entry(path);
+        let change = QueueChange::Append(entry.id, entry.title.clone());
+        let index = self.queue.len();
+        self.queue.push(entry);
+        if let Some(order) = &mut self.shuffled {
+            let upcoming = self
+                .track
+                .as_ref()
+                .and_then(|track| order.iter().position(|&index| index == track.index))
+                .map_or(0, |position| position + 1);
+            order.insert(fastrand::usize(upcoming..=order.len()), index);
+        }
+        self.save_session = true;
+        let notice = if self.track.is_none() {
+            let (decoded, notice) = find_track(&self.queue, std::iter::once(index));
+            self.start_candidate(decoded, Navigation::Pause, notice).1
+        } else {
+            String::new()
+        };
+        (change, notice)
+    }
+
+    fn move_track(&mut self, id: i32, direction: Direction) -> Option<QueueChange> {
+        let from = self.index_of(id)?;
+        let to = match direction {
+            Direction::Previous => from.checked_sub(1)?,
+            Direction::Next if from + 1 < self.queue.len() => from + 1,
+            Direction::Next => return None,
+        };
+        self.queue.swap(from, to);
+        let swapped = |index| {
+            if index == from {
+                to
+            } else if index == to {
+                from
+            } else {
+                index
+            }
+        };
+        if let Some(track) = &mut self.track {
+            track.index = swapped(track.index);
+        }
+        if let Some(order) = &mut self.shuffled {
+            for index in order {
+                *index = swapped(*index);
+            }
+        }
+        self.save_session = true;
+        Some(QueueChange::Swap(from, to))
+    }
+
+    fn remove_track(&mut self, id: i32) -> Option<(QueueChange, String)> {
+        let index = self.index_of(id)?;
+        let position = self.ordered_position(index);
+        self.queue.remove(index);
+        if let Some(order) = &mut self.shuffled {
+            order.retain(|&entry| entry != index);
+            for entry in order.iter_mut().filter(|entry| **entry > index) {
+                *entry -= 1;
+            }
+        }
+        self.save_session = true;
+        let mut notice = String::new();
+        if let Some(track) = &mut self.track {
+            if track.index == index {
+                let neighbors = (position..self.queue.len()).chain((0..position).rev());
+                let (decoded, failure) = find_track(
+                    &self.queue,
+                    neighbors.map(|position| self.ordered_index(position)),
+                );
+                let (started, message) =
+                    self.start_candidate(decoded, Navigation::PreservePlaybackState, failure);
+                if !started {
+                    self.output = None;
+                    self.track = None;
+                }
+                notice = message;
+            } else if track.index > index {
+                track.index -= 1;
+            }
+        }
+        Some((QueueChange::Remove(index), notice))
+    }
+
+    fn rebuild_order(&mut self) {
+        let current = self.current_index();
+        if let Some(order) = &mut self.shuffled {
+            order.clear();
+            order.extend(0..self.queue.len());
+            fastrand::shuffle(order);
+            if let Some(position) = order.iter().position(|&index| Some(index) == current) {
+                order.swap(0, position);
+            }
+        }
+    }
+
+    fn set_shuffle(&mut self, shuffle: bool) {
+        if self.shuffled.is_some() != shuffle {
+            self.shuffled = shuffle.then(Vec::new);
+            self.rebuild_order();
+            self.save_session = true;
+        }
+    }
+
+    fn set_repeat(&mut self, repeat: RepeatMode) {
+        if self.repeat != repeat {
+            self.repeat = repeat;
+            self.save_session = true;
+        }
+    }
+
+    fn cycle_repeat(&mut self) {
+        self.set_repeat(match self.repeat {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        });
     }
 
     fn start_track(&mut self, decoded: DecodedTrack, navigation: Navigation) -> Result<(), String> {
         let duration = decoded.source.total_duration();
         let stopped = match navigation {
-            #[cfg(target_os = "linux")]
+            Navigation::Pause => false,
             Navigation::PreservePlaybackState if self.output.is_none() => self.is_stopped(),
             _ => {
                 self.start_output(decoded.source)?;
@@ -204,6 +401,7 @@ impl Playback {
             start_position: Duration::ZERO,
             finished: stopped,
         });
+        self.save_session = true;
         Ok(())
     }
 
@@ -231,24 +429,75 @@ impl Playback {
         &mut self,
         indices: impl Iterator<Item = usize>,
         navigation: Navigation,
-    ) -> String {
+    ) -> (bool, String) {
         let (decoded, notice) = find_track(&self.queue, indices);
-        if let Some(decoded) = decoded
-            && let Err(error) = self.start_track(decoded, navigation)
-        {
-            return error;
+        self.start_candidate(decoded, navigation, notice)
+    }
+
+    fn start_candidate(
+        &mut self,
+        decoded: Option<DecodedTrack>,
+        navigation: Navigation,
+        notice: String,
+    ) -> (bool, String) {
+        match decoded {
+            Some(decoded) => match self.start_track(decoded, navigation) {
+                Ok(()) => (true, notice),
+                Err(error) => (false, error),
+            },
+            None => (false, notice),
         }
-        notice
     }
 
-    fn next(&mut self, navigation: Navigation) -> String {
-        let start = self.track.as_ref().map_or(0, |track| track.index + 1);
-        self.play_candidates(start..self.queue.len(), navigation)
+    fn play_track(&mut self, id: i32) -> Option<String> {
+        let index = self.index_of(id)?;
+        let (started, notice) = self.play_candidates(std::iter::once(index), Navigation::Play);
+        if started {
+            self.rebuild_order();
+        }
+        Some(notice)
     }
 
-    fn previous(&mut self, navigation: Navigation) -> String {
-        let end = self.track.as_ref().map_or(0, |track| track.index);
-        self.play_candidates((0..end).rev(), navigation)
+    fn ordered_index(&self, position: usize) -> usize {
+        self.shuffled
+            .as_ref()
+            .map_or(position, |order| order[position])
+    }
+
+    fn ordered_position(&self, index: usize) -> usize {
+        self.shuffled
+            .as_ref()
+            .and_then(|order| order.iter().position(|&entry| entry == index))
+            .unwrap_or(index)
+    }
+
+    fn navigate(&mut self, direction: Direction, navigation: Navigation) -> (bool, String) {
+        let len = self.queue.len();
+        let wrap = self.repeat == RepeatMode::All;
+        let cursor = self
+            .current_index()
+            .map(|index| self.ordered_position(index));
+        let (decoded, notice) = match (direction, cursor) {
+            (Direction::Next, cursor) => {
+                let start = cursor.map_or(0, |position| position + 1);
+                let wrap_end = if wrap { start } else { 0 };
+                let indices = (start..len).chain(0..wrap_end);
+                find_track(
+                    &self.queue,
+                    indices.map(|position| self.ordered_index(position)),
+                )
+            }
+            (Direction::Previous, Some(end)) => {
+                let wrap_start = if wrap { end } else { len };
+                let indices = (0..end).rev().chain((wrap_start..len).rev());
+                find_track(
+                    &self.queue,
+                    indices.map(|position| self.ordered_index(position)),
+                )
+            }
+            (Direction::Previous, None) => (None, String::new()),
+        };
+        self.start_candidate(decoded, navigation, notice)
     }
 
     fn toggle(&mut self) -> Result<(), String> {
@@ -358,10 +607,14 @@ impl Playback {
             .as_ref()
             .filter(|output| output.player.empty())?;
         let track = self.track.as_ref()?;
-        let previous_index = track.index;
+        let index = track.index;
         let end = track.duration.unwrap_or_else(|| self.position());
-        let notice = self.next(Navigation::Play);
-        if self.track.as_ref().map(|track| track.index) == Some(previous_index) {
+        let (started, notice) = if self.repeat == RepeatMode::One {
+            self.play_candidates(std::iter::once(index), Navigation::Play)
+        } else {
+            self.navigate(Direction::Next, Navigation::Play)
+        };
+        if !started {
             self.stop_output(end, true);
         }
         // Keep a skip message visible if the queue ends without a new track.
@@ -370,23 +623,32 @@ impl Playback {
 
     fn update(
         &self,
-        queue_titles: Option<Vec<String>>,
-        previous_track: Option<usize>,
+        queue_change: Option<QueueChange>,
+        previous_id: Option<i32>,
         seek_finished: bool,
         notice: Option<String>,
     ) -> Update {
-        let current_track = self.track.as_ref().map(|track| track.index);
-        let track_changed = current_track
-            .filter(|_| current_track != previous_track || queue_titles.is_some())
-            .map(|index| self.queue[index].clone());
+        let current_track = self.current_index();
+        let active = self.active_entry();
+        let track_change = (active.map(|entry| entry.id) != previous_id).then(|| match active {
+            Some(entry) => TrackChange::Selected(entry.clone()),
+            None => TrackChange::Cleared,
+        });
+        let len = self.queue.len();
+        let wrap = self.repeat == RepeatMode::All;
         Update {
-            queue_titles,
+            queue_change,
             current_track,
-            track_changed,
+            track_change,
             position: self.position(),
             duration: self.track.as_ref().and_then(|track| track.duration),
             playing: self.output.is_some(),
             stopped: self.is_stopped(),
+            can_go_previous: current_track
+                .is_some_and(|index| wrap || index != self.ordered_index(0)),
+            can_go_next: len > 0 && (wrap || current_track != Some(self.ordered_index(len - 1))),
+            shuffle: self.shuffled.is_some(),
+            repeat: self.repeat,
             seek_finished,
             notice,
         }
@@ -453,8 +715,8 @@ pub fn run(
     } else {
         Some(playback.replace_queue(paths, 0))
     };
-    if let Some((titles, notice)) = startup {
-        publish(playback.update(titles, None, false, Some(notice)));
+    if let Some((change, notice)) = startup {
+        publish(playback.update(change, None, false, Some(notice)));
     }
 
     loop {
@@ -471,8 +733,8 @@ pub fn run(
             }
         };
 
-        let previous_track = playback.track.as_ref().map(|track| track.index);
-        let mut queue_titles = None;
+        let previous_id = playback.active_entry().map(|entry| entry.id);
+        let mut queue_change = None;
         let seek_finished = match command {
             Some(
                 Command::Seek(_)
@@ -487,16 +749,49 @@ pub fn run(
         };
         let notice = match command {
             Some(Command::Open { paths, start }) => {
-                let (titles, notice) = playback.replace_queue(paths, start);
-                queue_titles = titles;
+                let (change, notice) = playback.replace_queue(paths, start);
+                queue_change = change;
                 Some(notice)
             }
-            Some(Command::PlayTrack(index)) => {
-                Some(playback.play_candidates(std::iter::once(index), Navigation::Play))
+            Some(Command::Append(path)) => {
+                let (change, notice) = playback.append(path);
+                queue_change = Some(change);
+                Some(notice)
             }
-            Some(Command::PreviousTrack(navigation)) => Some(playback.previous(navigation)),
-            Some(Command::NextTrack(navigation)) => Some(playback.next(navigation)),
+            Some(Command::PlayTrack(id)) => playback.play_track(id),
+            Some(Command::MoveTrack(id, direction)) => {
+                queue_change = playback.move_track(id, direction);
+                None
+            }
+            Some(Command::RemoveTrack(id)) => playback.remove_track(id).map(|(change, notice)| {
+                queue_change = Some(change);
+                notice
+            }),
+            Some(Command::PreviousTrack(navigation)) => {
+                Some(playback.navigate(Direction::Previous, navigation).1)
+            }
+            Some(Command::NextTrack(navigation)) => {
+                Some(playback.navigate(Direction::Next, navigation).1)
+            }
             Some(Command::TogglePlayback) => Some(playback.toggle().err().unwrap_or_default()),
+            Some(Command::ToggleShuffle) => {
+                playback.set_shuffle(playback.shuffled.is_none());
+                None
+            }
+            Some(Command::CycleRepeat) => {
+                playback.cycle_repeat();
+                None
+            }
+            #[cfg(target_os = "linux")]
+            Some(Command::SetShuffle(shuffle)) => {
+                playback.set_shuffle(shuffle);
+                None
+            }
+            #[cfg(target_os = "linux")]
+            Some(Command::SetRepeat(repeat)) => {
+                playback.set_repeat(repeat);
+                None
+            }
             #[cfg(target_os = "linux")]
             Some(Command::Play) => Some(playback.play().err().unwrap_or_default()),
             #[cfg(target_os = "linux")]
@@ -519,7 +814,7 @@ pub fn run(
             Some(Command::Shutdown) => break,
             None => playback.finish_if_ended(),
         };
-        publish(playback.update(queue_titles, previous_track, seek_finished, notice));
+        publish(playback.update(queue_change, previous_id, seek_finished, notice));
     }
     playback.into_session()
 }
@@ -542,7 +837,7 @@ mod tests {
     #[test]
     fn seeking_in_a_paused_track_keeps_the_output_closed() {
         let mut playback = Playback::new(INITIAL_VOLUME);
-        playback.queue.push(PathBuf::from("track.wav").into());
+        playback.queue.push(QueueEntry::new(0, "track.wav".into()));
         playback.track = Some(Track {
             index: 0,
             duration: Some(Duration::from_secs(20)),
@@ -566,7 +861,8 @@ mod tests {
         let paths = ["first.wav", "unreadable.wav", "last.wav"];
         let queue: Vec<_> = paths
             .into_iter()
-            .map(|name| QueueEntry::from(folder.join(name)))
+            .enumerate()
+            .map(|(index, name)| QueueEntry::new(index as i32, folder.join(name)))
             .collect();
         fs::write(&queue[0].path, TEST_WAV).unwrap();
         fs::write(&queue[1].path, b"not audio").unwrap();
@@ -587,7 +883,9 @@ mod tests {
     #[test]
     fn an_unreadable_replacement_preserves_the_current_queue() {
         let mut playback = Playback::new(INITIAL_VOLUME);
-        playback.queue.push(PathBuf::from("existing.wav").into());
+        playback
+            .queue
+            .push(QueueEntry::new(0, "existing.wav".into()));
         let (titles, notice) = playback.replace_queue(vec![PathBuf::new()], 0);
 
         assert!(titles.is_none());
@@ -603,8 +901,10 @@ mod tests {
         fs::write(&second, TEST_WAV).unwrap();
         let session = PlaybackSession {
             paths: vec![first.into_os_string(), second.into_os_string()],
-            current_track: 1,
+            current_track: Some(1),
             position: Duration::from_micros(125),
+            shuffle: false,
+            repeat: RepeatMode::Off,
         };
         let mut playback = Playback::new(INITIAL_VOLUME);
         let (titles, notice) = playback.restore(PlaybackSession {
@@ -612,7 +912,10 @@ mod tests {
             ..session
         });
         let update = playback.update(titles, None, false, None);
-        assert_eq!(update.queue_titles.unwrap(), ["missing", "existing"]);
+        let Some(QueueChange::Replace(rows)) = update.queue_change else {
+            panic!("restoring should publish the queue");
+        };
+        assert_eq!(rows, [(0, "missing".into()), (1, "existing".into())]);
         assert_eq!(update.current_track, Some(1));
         assert_eq!(update.position, session.position);
         assert!(!update.playing);
@@ -630,15 +933,99 @@ mod tests {
         let mut playback = Playback::new(INITIAL_VOLUME);
         let (titles, notice) = playback.restore(PlaybackSession {
             paths: vec![first.into_os_string(), second.into_os_string()],
-            current_track: 1,
+            current_track: Some(1),
             position: Duration::from_micros(125),
+            shuffle: false,
+            repeat: RepeatMode::Off,
         });
 
-        assert_eq!(titles.unwrap(), ["existing", "missing"]);
+        let Some(QueueChange::Replace(rows)) = titles else {
+            panic!("restoring should publish the queue");
+        };
+        assert_eq!(rows, [(0, "existing".into()), (1, "missing".into())]);
         assert!(notice.contains("missing"));
         assert!(playback.output.is_none());
         let session = playback.into_session().unwrap();
-        assert_eq!(session.current_track, 0);
+        assert_eq!(session.current_track, Some(0));
         assert_eq!(session.position, Duration::ZERO);
+    }
+
+    #[test]
+    fn editing_uses_track_identity_and_saves_an_empty_queue() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("same.wav");
+        fs::write(&path, TEST_WAV).unwrap();
+        let mut playback = Playback::new(INITIAL_VOLUME);
+        let (QueueChange::Append(first, _), _) = playback.append(path.clone()) else {
+            panic!("expected an appended entry");
+        };
+        let (QueueChange::Append(second, _), _) = playback.append(path) else {
+            panic!("expected an appended entry");
+        };
+        playback.seek(0.000125).unwrap();
+        assert!(matches!(
+            playback.move_track(first, Direction::Next),
+            Some(QueueChange::Swap(0, 1))
+        ));
+        assert_eq!(playback.active_entry().unwrap().id, first);
+        assert_eq!(playback.position(), Duration::from_micros(125));
+        assert!(
+            playback
+                .update(None, Some(first), false, None)
+                .track_change
+                .is_none()
+        );
+        assert!(playback.remove_track(first).is_some());
+        assert!(playback.remove_track(first).is_none());
+        assert_eq!(playback.active_entry().unwrap().id, second);
+        assert!(!playback.is_stopped());
+        playback.remove_track(second).unwrap();
+        assert!(playback.output.is_none());
+        assert!(matches!(
+            playback
+                .update(None, Some(second), false, None)
+                .track_change,
+            Some(TrackChange::Cleared)
+        ));
+        let empty = playback.into_session().unwrap();
+        assert!(empty.paths.is_empty());
+        assert_eq!(empty.current_track, None);
+    }
+
+    #[test]
+    fn shuffled_navigation_visits_each_track_and_repeat_all_wraps() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut playback = Playback::new(INITIAL_VOLUME);
+        for index in 0..3 {
+            let path = directory.path().join(format!("{index}.wav"));
+            fs::write(&path, TEST_WAV).unwrap();
+            playback.append(path);
+        }
+        playback.set_shuffle(true);
+        let appended = directory.path().join("appended.wav");
+        fs::write(&appended, TEST_WAV).unwrap();
+        playback.append(appended);
+        let QueueChange::Swap(..) = playback.move_track(0, Direction::Next).unwrap() else {
+            panic!("expected swapped entries");
+        };
+        playback.remove_track(1).unwrap();
+        let mut visited = vec![playback.active_entry().unwrap().id];
+        while playback.navigate(Direction::Next, Navigation::Pause).0 {
+            visited.push(playback.active_entry().unwrap().id);
+        }
+        let mut ids = visited.clone();
+        ids.sort_unstable();
+        assert_eq!(ids, [0, 2, 3]);
+        let update = playback.update(None, None, false, None);
+        assert!(!update.can_go_next);
+        assert!(update.can_go_previous);
+        playback.set_repeat(RepeatMode::All);
+        assert!(playback.navigate(Direction::Next, Navigation::Pause).0);
+        assert_eq!(playback.active_entry().unwrap().id, visited[0]);
+        assert!(playback.navigate(Direction::Previous, Navigation::Pause).0);
+        assert_eq!(
+            playback.active_entry().unwrap().id,
+            *visited.last().unwrap()
+        );
     }
 }
