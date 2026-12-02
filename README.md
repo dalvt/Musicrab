@@ -18,6 +18,16 @@ On Linux, Musicrab supports desktop media keys and MPRIS playback controls.
 Musicrab saves the volume when the window closes and restores it at the next
 launch.
 
+## Local library
+
+Open **Library** and choose **Add folder…** to scan a directory and its
+subdirectories. Musicrab remembers your folders and scans them again on startup.
+Use **Refresh** to find new or removed files, or **Remove folder** to stop
+including a directory in the library.
+
+Search by title, artist, album, or filename. Selecting a result starts playback
+at that track with the displayed results as the new queue.
+
 ## Run on Fedora
 
 Install Rust stable, a C compiler, and the ALSA development headers:

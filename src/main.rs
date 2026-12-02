@@ -1,6 +1,7 @@
 mod audio;
 #[cfg(target_os = "linux")]
 mod desktop;
+mod library;
 mod metadata;
 mod settings;
 
@@ -61,11 +62,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         })?;
 
     connect_controls(&window, &commands);
+    let library = library::connect(&window, &commands)?;
     #[cfg(target_os = "linux")]
     let desktop = desktop::connect(&window, &commands);
     let paths: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
     if !paths.is_empty() {
-        commands.send(Command::Open(paths))?;
+        commands.send(Command::Open { paths, start: 0 })?;
     }
 
     let result = window.run();
@@ -74,6 +76,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         desktop.shutdown();
     }
     let _ = commands.send(Command::Shutdown);
+    library.shutdown();
     if result.is_ok()
         && let Err(error) = volume_settings.save(window.get_volume() / 100.0)
     {
@@ -144,7 +147,7 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(&window.window().window_handle())
             .set_title("Open audio files")
-            .add_filter("Audio files", &["mp3", "flac", "wav", "ogg", "oga"]);
+            .add_filter("Audio files", &audio::SUPPORTED_EXTENSIONS);
         let commands = open_commands.clone();
         let weak_window = window.as_weak();
         if slint::spawn_local(async move {
@@ -153,7 +156,14 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
                 window.set_dialog_open(false);
                 if let Some(files) = files {
                     let paths = files.into_iter().map(|file| file.path().to_path_buf());
-                    dispatch(&window, &commands, Command::Open(paths.collect()));
+                    dispatch(
+                        &window,
+                        &commands,
+                        Command::Open {
+                            paths: paths.collect(),
+                            start: 0,
+                        },
+                    );
                 }
             }
         })

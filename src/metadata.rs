@@ -30,31 +30,41 @@ pub fn read(path: &Path) -> TrackMetadata {
     let Some(file) = read_tags(path, true).or_else(|| read_tags(path, false)) else {
         return TrackMetadata::default();
     };
-    let primary = file.primary_tag();
-    let tags = || {
-        primary.into_iter().chain(
-            file.tags()
-                .iter()
-                .filter(|tag| primary.is_none_or(|primary| primary.tag_type() != tag.tag_type())),
-        )
-    };
-    let title = tags().find_map(|tag| clean_text(tag.title()));
-    let artist = tags()
-        .find_map(|tag| clean_text(tag.artist()))
-        .unwrap_or_default();
-    let album = tags()
-        .find_map(|tag| clean_text(tag.album()))
-        .unwrap_or_default();
-    let pictures = || tags().flat_map(|tag| tag.pictures());
-    let cover = pictures()
+    let mut metadata = text_tags(&file);
+    let pictures = || preferred_tags(&file).flat_map(|tag| tag.pictures());
+    metadata.cover = pictures()
         .filter(|picture| picture.pic_type() == PictureType::CoverFront)
         .chain(pictures().filter(|picture| picture.pic_type() != PictureType::CoverFront))
         .find_map(|picture| decode_cover(picture.data()));
+    metadata
+}
+
+pub fn read_text(path: &Path) -> TrackMetadata {
+    read_tags(path, false)
+        .as_ref()
+        .map(text_tags)
+        .unwrap_or_default()
+}
+
+fn preferred_tags(file: &TaggedFile) -> impl Iterator<Item = &lofty::tag::Tag> {
+    let primary = file.primary_tag();
+    primary.into_iter().chain(
+        file.tags()
+            .iter()
+            .filter(move |tag| primary.is_none_or(|primary| primary.tag_type() != tag.tag_type())),
+    )
+}
+
+fn text_tags(file: &TaggedFile) -> TrackMetadata {
     TrackMetadata {
-        title,
-        artist,
-        album,
-        cover,
+        title: preferred_tags(file).find_map(|tag| clean_text(tag.title())),
+        artist: preferred_tags(file)
+            .find_map(|tag| clean_text(tag.artist()))
+            .unwrap_or_default(),
+        album: preferred_tags(file)
+            .find_map(|tag| clean_text(tag.album()))
+            .unwrap_or_default(),
+        cover: None,
     }
 }
 

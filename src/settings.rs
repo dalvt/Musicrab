@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use crate::audio::INITIAL_VOLUME;
@@ -13,16 +13,7 @@ pub struct VolumeSettings {
 
 impl VolumeSettings {
     pub fn load() -> Self {
-        let directory = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-                    .map(|path| path.join(".config"))
-            });
-        Self::from_path(directory.map(|path| path.join("musicrab").join("volume")))
+        Self::from_path(config_path("volume"))
     }
 
     fn from_path(path: Option<PathBuf>) -> Self {
@@ -42,13 +33,30 @@ impl VolumeSettings {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        fs::create_dir_all(parent)?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        writeln!(file, "{volume}")?;
-        file.persist(path)?;
-        Ok(())
+        write_config(path, format!("{volume}\n").as_bytes())
     }
+}
+
+pub fn config_path(filename: &str) -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join(".config"))
+        })
+        .map(|path| path.join("musicrab").join(filename))
+}
+
+pub fn write_config(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.persist(path)?;
+    Ok(())
 }
 
 #[cfg(test)]

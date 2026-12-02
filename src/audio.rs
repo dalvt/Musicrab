@@ -9,10 +9,14 @@ use std::{
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 pub const INITIAL_VOLUME: f32 = 0.8;
+pub const SUPPORTED_EXTENSIONS: [&str; 5] = ["mp3", "flac", "wav", "ogg", "oga"];
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 pub enum Command {
-    Open(Vec<PathBuf>),
+    Open {
+        paths: Vec<PathBuf>,
+        start: usize,
+    },
     PlayTrack(usize),
     PreviousTrack(Navigation),
     NextTrack(Navigation),
@@ -54,19 +58,19 @@ pub struct QueueEntry {
 
 impl From<PathBuf> for QueueEntry {
     fn from(path: PathBuf) -> Self {
-        let title = path
-            .file_stem()
-            .filter(|stem| !stem.is_empty())
-            .unwrap_or(path.as_os_str())
-            .to_string_lossy()
-            .into_owned();
-        let title = if title.is_empty() {
-            "Untitled track".into()
-        } else {
-            title
-        };
+        let title = title_from_path(&path);
         Self { path, title }
     }
+}
+
+pub fn title_from_path(path: &Path) -> String {
+    path.file_stem()
+        .or_else(|| path.file_name())
+        .filter(|stem| !stem.is_empty())
+        .map_or_else(
+            || "Untitled track".into(),
+            |stem| stem.to_string_lossy().into_owned(),
+        )
 }
 
 struct Track {
@@ -106,9 +110,13 @@ impl Playback {
         }
     }
 
-    fn replace_queue(&mut self, paths: Vec<PathBuf>) -> (Option<Vec<String>>, String) {
+    fn replace_queue(
+        &mut self,
+        paths: Vec<PathBuf>,
+        start: usize,
+    ) -> (Option<Vec<String>>, String) {
         let queue: Vec<_> = paths.into_iter().map(QueueEntry::from).collect();
-        let (decoded, notice) = find_track(&queue, 0..queue.len());
+        let (decoded, notice) = find_track(&queue, start..queue.len());
         let Some(decoded) = decoded else {
             return (None, notice);
         };
@@ -388,7 +396,7 @@ pub fn run(commands: Receiver<Command>, initial_volume: f32, mut publish: impl F
         let seek_finished = match command {
             Some(
                 Command::Seek(_)
-                | Command::Open(_)
+                | Command::Open { .. }
                 | Command::PlayTrack(_)
                 | Command::PreviousTrack(_)
                 | Command::NextTrack(_),
@@ -398,8 +406,8 @@ pub fn run(commands: Receiver<Command>, initial_volume: f32, mut publish: impl F
             _ => false,
         };
         let notice = match command {
-            Some(Command::Open(paths)) => {
-                let (titles, notice) = playback.replace_queue(paths);
+            Some(Command::Open { paths, start }) => {
+                let (titles, notice) = playback.replace_queue(paths, start);
                 queue_titles = titles;
                 Some(notice)
             }
@@ -499,7 +507,7 @@ mod tests {
     fn an_unreadable_replacement_preserves_the_current_queue() {
         let mut playback = Playback::new(INITIAL_VOLUME);
         playback.queue.push(PathBuf::from("existing.wav").into());
-        let (titles, notice) = playback.replace_queue(vec![PathBuf::new()]);
+        let (titles, notice) = playback.replace_queue(vec![PathBuf::new()], 0);
 
         assert!(titles.is_none());
         assert!(!notice.is_empty());

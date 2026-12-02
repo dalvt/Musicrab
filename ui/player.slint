@@ -1,4 +1,9 @@
-import { Button, ListView, Palette, Slider } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ListView, Palette, Slider } from "std-widgets.slint";
+
+export struct LibraryRow {
+    title: string,
+    subtitle: string,
+}
 
 component RecordArtwork inherits Rectangle {
     in property <bool> playing;
@@ -40,19 +45,23 @@ component RecordArtwork inherits Rectangle {
     }
 }
 
-component QueueTrack inherits Rectangle {
+component TrackRow inherits Rectangle {
     in property <string> track-title;
+    in property <string> track-subtitle;
+    in property <bool> two-lines;
     in property <bool> current;
     callback activated();
 
-    height: 39px;
+    height: root.two-lines ? 46px : 39px;
     border-radius: 7px;
     border-width: keys.has-focus ? 1px : 0px;
     border-color: #9dcbfa;
     background: root.current ? #263955 : (mouse.has-hover ? #222b41 : transparent);
     forward-focus: keys;
     accessible-role: button;
-    accessible-label: root.current ? "\{root.track-title}, current track" : root.track-title;
+    accessible-label: root.current
+        ? "\{root.track-title}, current track"
+        : (root.track-subtitle == "" ? root.track-title : "\{root.track-title}, \{root.track-subtitle}");
     accessible-action-default => { root.activated(); }
 
     keys := FocusScope {
@@ -70,13 +79,24 @@ component QueueTrack inherits Rectangle {
         padding-right: 12px;
         spacing: 10px;
 
-        Text {
-            text: root.track-title;
-            color: root.current ? #d4ebff : #d9def0;
-            overflow: elide;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
             min-width: 0px;
             horizontal-stretch: 1;
-            vertical-alignment: center;
+            Text {
+                text: root.track-title;
+                color: root.current ? #d4ebff : #d9def0;
+                overflow: elide;
+                min-width: 0px;
+            }
+            if root.track-subtitle != "" : Text {
+                text: root.track-subtitle;
+                color: #a9b3d1;
+                font-size: 12px;
+                overflow: elide;
+                min-width: 0px;
+            }
         }
         if root.current : Text {
             text: "Current";
@@ -109,6 +129,11 @@ export component PlayerWindow inherits Window {
     in property <string> track-album;
     in property <image> track-cover;
     in property <[string]> queue-titles;
+    in property <[LibraryRow]> library-tracks;
+    in property <[string]> library-folders;
+    in property <bool> library-scanning;
+    in property <string> library-notice;
+    in-out property <string> library-query;
     in property <int> current-track: -1;
     in property <float> playback-position;
     in property <float> track-duration;
@@ -120,6 +145,8 @@ export component PlayerWindow inherits Window {
     in-out property <float> volume;
     private property <float> seek-position;
     private property <bool> editing-position;
+    private property <bool> show-library;
+    private property <int> folder-index;
     private property <bool> has-track: root.current-track >= 0;
     private property <color> text-color: #f3f4ff;
     private property <color> subdued: #a9b3d1;
@@ -132,8 +159,19 @@ export component PlayerWindow inherits Window {
     callback seek(float);
     callback set-playback-volume(float);
     callback desktop-state-changed();
+    callback add-library-folder();
+    callback remove-library-folder(int);
+    callback refresh-library();
+    callback search-library();
+    callback play-library-track(int);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
+
+    changed library-folders => {
+        if root.folder-index < 0 || root.folder-index >= root.library-folders.length {
+            root.folder-index = 0;
+        }
+    }
 
     changed playback-position => {
         if !root.editing-position {
@@ -147,9 +185,13 @@ export component PlayerWindow inherits Window {
     }
 
     public function reveal-current-track() {
-        if root.has-track {
+        if root.has-track && !root.show-library {
             queue-list.ensure-row-visible(root.current-track, ScrollBehavior.instant);
         }
+    }
+
+    public function reset-library-scroll() {
+        library-list.content-y = 0px;
     }
 
     pure function timestamp(seconds: float) -> string {
@@ -182,7 +224,7 @@ export component PlayerWindow inherits Window {
         }
 
         Rectangle {
-            height: 200px;
+            height: root.show-library ? 144px : 200px;
             background: #1a2032;
             border-width: 1px;
             border-color: #303952;
@@ -193,7 +235,7 @@ export component PlayerWindow inherits Window {
                 spacing: 24px;
 
                 Rectangle {
-                    width: 168px;
+                    width: root.show-library ? 112px : 168px;
                     height: self.width;
                     background: #151b2a;
                     border-radius: 18px;
@@ -213,10 +255,10 @@ export component PlayerWindow inherits Window {
 
                 VerticalLayout {
                     alignment: center;
-                    spacing: 12px;
+                    spacing: root.show-library ? 7px : 12px;
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    if root.playing : Text {
+                    if root.playing && !root.show-library : Text {
                         text: "Now playing";
                         color: #9dcbfa;
                         font-size: 13px;
@@ -225,7 +267,7 @@ export component PlayerWindow inherits Window {
                     Text {
                         text: root.has-track ? root.track-title : "Open audio files";
                         color: root.text-color;
-                        font-size: 30px;
+                        font-size: root.show-library ? 24px : 30px;
                         font-weight: 700;
                         overflow: elide;
                         min-width: 0px;
@@ -344,34 +386,123 @@ export component PlayerWindow inherits Window {
                 padding: 12px;
                 spacing: 6px;
                 HorizontalLayout {
-                    height: 21px;
-                    Text {
+                    height: 30px;
+                    spacing: 8px;
+                    Button {
                         text: "Queue";
-                        color: root.text-color;
-                        font-weight: 700;
-                        horizontal-stretch: 1;
+                        primary: !root.show-library;
+                        min-width: 72px;
+                        clicked => {
+                            root.show-library = false;
+                            root.reveal-current-track();
+                        }
                     }
-                    if root.queue-titles.length > 0 : Text {
+                    Button {
+                        text: "Library";
+                        primary: root.show-library;
+                        min-width: 72px;
+                        clicked => { root.show-library = true; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if !root.show-library && root.queue-titles.length > 0 : Text {
                         text: root.queue-titles.length == 1 ? "1 track" : "\{root.queue-titles.length} tracks";
                         color: root.subdued;
                         font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    if root.show-library : Text {
+                        text: root.library-scanning ? "Scanning folders…"
+                            : (root.library-tracks.length == 1 ? "1 track" : "\{root.library-tracks.length} tracks");
+                        color: root.subdued;
+                        font-size: 12px;
+                        vertical-alignment: center;
                     }
                 }
-                if root.queue-titles.length == 0 : Text {
+                if !root.show-library && root.queue-titles.length == 0 : Text {
                     text: "Select multiple files to play them in order.";
                     color: root.subdued;
                     vertical-stretch: 1;
                     vertical-alignment: center;
                 }
                 queue-list := ListView {
-                    visible: root.queue-titles.length > 0;
-                    vertical-stretch: 1;
+                    visible: !root.show-library && root.queue-titles.length > 0;
+                    min-height: 0px;
+                    max-height: self.visible ? 100000px : 0px;
+                    vertical-stretch: self.visible ? 1 : 0;
                     accessible-label: "Playback queue";
-                    for track[index] in root.queue-titles : QueueTrack {
+                    for track[index] in root.queue-titles : TrackRow {
                         width: parent.width;
                         track-title: track;
                         current: index == root.current-track;
                         activated => { root.play-track(index); }
+                    }
+                }
+                if root.show-library : HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        placeholder-text: "Search tracks";
+                        accessible-label: "Search library";
+                        min-width: 100px;
+                        text <=> root.library-query;
+                        edited(_) => { root.search-library(); }
+                    }
+                    Button {
+                        text: "Add folder…";
+                        enabled: !root.dialog-open && !root.library-scanning;
+                        clicked => { root.add-library-folder(); }
+                    }
+                    Button {
+                        text: "Refresh";
+                        enabled: !root.library-scanning && root.library-folders.length > 0;
+                        clicked => { root.refresh-library(); }
+                    }
+                }
+                if root.show-library && root.library-folders.length > 0 : HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Folders";
+                        color: root.subdued;
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        model: root.library-folders;
+                        current-index <=> root.folder-index;
+                        accessible-label: "Library folders";
+                        min-width: 100px;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Remove folder";
+                        enabled: !root.library-scanning;
+                        clicked => { root.remove-library-folder(root.folder-index); }
+                    }
+                }
+                if root.show-library && root.library-notice != "" : Text {
+                    text: root.library-notice;
+                    color: #ffb7bf;
+                    font-size: 12px;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                if root.show-library && !root.library-scanning && root.library-tracks.length == 0 : Text {
+                    text: root.library-folders.length == 0 ? "Add a folder to find local music."
+                        : (root.library-query == "" ? "No supported audio files found." : "No matching tracks.");
+                    color: root.subdued;
+                    vertical-alignment: center;
+                    vertical-stretch: 1;
+                }
+                library-list := ListView {
+                    visible: root.show-library && root.library-tracks.length > 0;
+                    min-height: 0px;
+                    max-height: self.visible ? 100000px : 0px;
+                    vertical-stretch: self.visible ? 1 : 0;
+                    accessible-label: "Library tracks";
+                    for track[index] in root.library-tracks : TrackRow {
+                        width: parent.width;
+                        two-lines: true;
+                        track-title: track.title;
+                        track-subtitle: track.subtitle;
+                        activated => { root.play-library-track(index); }
                     }
                 }
             }
