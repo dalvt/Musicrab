@@ -16,7 +16,11 @@ the default artwork.
 
 On Linux, Musicrab supports desktop media keys and MPRIS playback controls.
 Musicrab saves the volume when the window closes and restores it at the next
-launch.
+launch. It also saves the queue, selected track, and playback position. The
+session opens paused. Press **Play** to resume from the saved position, or from
+the beginning of the track if it had already ended.
+If the selected file is unavailable, Musicrab selects a playable neighbor.
+Passing audio files on the command line starts a new queue immediately.
 
 ## Local library
 

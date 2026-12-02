@@ -2623,6 +2623,7 @@ dependencies = [
  "mpris-server",
  "rfd",
  "rodio",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",

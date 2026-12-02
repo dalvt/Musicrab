@@ -8,6 +8,8 @@ use std::{
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
+use crate::settings::PlaybackSession;
+
 pub const INITIAL_VOLUME: f32 = 0.8;
 pub const SUPPORTED_EXTENSIONS: [&str; 5] = ["mp3", "flac", "wav", "ogg", "oga"];
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
@@ -115,7 +117,17 @@ impl Playback {
         paths: Vec<PathBuf>,
         start: usize,
     ) -> (Option<Vec<String>>, String) {
-        let queue: Vec<_> = paths.into_iter().map(QueueEntry::from).collect();
+        let queue: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let path = if path.is_relative() {
+                    std::path::absolute(&path).unwrap_or(path)
+                } else {
+                    path
+                };
+                QueueEntry::from(path)
+            })
+            .collect();
         let (decoded, notice) = find_track(&queue, start..queue.len());
         let Some(decoded) = decoded else {
             return (None, notice);
@@ -123,9 +135,57 @@ impl Playback {
         if let Err(error) = self.start_track(decoded, Navigation::Play) {
             return (None, error);
         }
-        let titles = queue.iter().map(|entry| entry.title.clone()).collect();
         self.queue = queue;
-        (Some(titles), notice)
+        (Some(self.queue_titles()), notice)
+    }
+
+    fn restore(&mut self, session: PlaybackSession) -> (Option<Vec<String>>, String) {
+        let queue: Vec<_> = session
+            .paths
+            .into_iter()
+            .map(PathBuf::from)
+            .map(QueueEntry::from)
+            .collect();
+        let start = session.current_track.min(queue.len());
+        let indices = (start..queue.len()).chain((0..start).rev());
+        let (decoded, notice) = find_track(&queue, indices);
+        let Some(decoded) = decoded else {
+            return (None, notice);
+        };
+
+        let duration = decoded.source.total_duration();
+        let position = if decoded.index == session.current_track {
+            duration.map_or(session.position, |duration| session.position.min(duration))
+        } else {
+            Duration::ZERO
+        };
+        self.queue = queue;
+        self.track = Some(Track {
+            index: decoded.index,
+            duration,
+            start_position: position,
+            finished: false,
+        });
+        (Some(self.queue_titles()), notice)
+    }
+
+    fn into_session(self) -> Option<PlaybackSession> {
+        let current_track = self.track.as_ref()?.index;
+        let position = self.position();
+        let paths = self
+            .queue
+            .into_iter()
+            .map(|entry| entry.path.into_os_string())
+            .collect();
+        Some(PlaybackSession {
+            paths,
+            current_track,
+            position,
+        })
+    }
+
+    fn queue_titles(&self) -> Vec<String> {
+        self.queue.iter().map(|entry| entry.title.clone()).collect()
     }
 
     fn start_track(&mut self, decoded: DecodedTrack, navigation: Navigation) -> Result<(), String> {
@@ -206,7 +266,7 @@ impl Playback {
         let Some(track) = &self.track else {
             return Ok(());
         };
-        let start = if track.finished {
+        let start = if track.finished || track.duration == Some(track.start_position) {
             Duration::ZERO
         } else {
             track.start_position
@@ -275,7 +335,7 @@ impl Playback {
             .output
             .as_ref()
             .map_or(Duration::ZERO, |output| output.player.get_pos());
-        let position = track.start_position + elapsed;
+        let position = track.start_position.saturating_add(elapsed);
         track
             .duration
             .map_or(position, |duration| position.min(duration))
@@ -375,8 +435,28 @@ fn decode_at(path: &Path, position: Duration) -> Result<AudioDecoder, String> {
     Ok(decoder)
 }
 
-pub fn run(commands: Receiver<Command>, initial_volume: f32, mut publish: impl FnMut(Update)) {
+pub fn run(
+    commands: Receiver<Command>,
+    initial_volume: f32,
+    paths: Vec<PathBuf>,
+    mut publish: impl FnMut(Update),
+) -> Option<PlaybackSession> {
     let mut playback = Playback::new(initial_volume);
+    let startup = if paths.is_empty() {
+        match PlaybackSession::load() {
+            Ok(session) => session.map(|session| playback.restore(session)),
+            Err(error) => Some((
+                None,
+                format!("Could not restore the playback session. {error}"),
+            )),
+        }
+    } else {
+        Some(playback.replace_queue(paths, 0))
+    };
+    if let Some((titles, notice)) = startup {
+        publish(playback.update(titles, None, false, Some(notice)));
+    }
+
     loop {
         let command = if playback.output.is_some() {
             match commands.recv_timeout(PROGRESS_INTERVAL) {
@@ -441,6 +521,7 @@ pub fn run(commands: Receiver<Command>, initial_volume: f32, mut publish: impl F
         };
         publish(playback.update(queue_titles, previous_track, seek_finished, notice));
     }
+    playback.into_session()
 }
 
 #[cfg(test)]
@@ -512,5 +593,52 @@ mod tests {
         assert!(titles.is_none());
         assert!(!notice.is_empty());
         assert_eq!(playback.queue[0].title, "existing");
+    }
+
+    #[test]
+    fn restoring_a_session_selects_the_saved_track_without_audio_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("missing.wav");
+        let second = directory.path().join("existing.wav");
+        fs::write(&second, TEST_WAV).unwrap();
+        let session = PlaybackSession {
+            paths: vec![first.into_os_string(), second.into_os_string()],
+            current_track: 1,
+            position: Duration::from_micros(125),
+        };
+        let mut playback = Playback::new(INITIAL_VOLUME);
+        let (titles, notice) = playback.restore(PlaybackSession {
+            paths: session.paths.clone(),
+            ..session
+        });
+        let update = playback.update(titles, None, false, None);
+        assert_eq!(update.queue_titles.unwrap(), ["missing", "existing"]);
+        assert_eq!(update.current_track, Some(1));
+        assert_eq!(update.position, session.position);
+        assert!(!update.playing);
+        assert!(!update.stopped);
+        assert!(notice.is_empty());
+        assert_eq!(playback.into_session(), Some(session));
+    }
+
+    #[test]
+    fn an_unreadable_saved_track_falls_back_to_a_playable_neighbor() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("existing.wav");
+        let second = directory.path().join("missing.wav");
+        fs::write(&first, TEST_WAV).unwrap();
+        let mut playback = Playback::new(INITIAL_VOLUME);
+        let (titles, notice) = playback.restore(PlaybackSession {
+            paths: vec![first.into_os_string(), second.into_os_string()],
+            current_track: 1,
+            position: Duration::from_micros(125),
+        });
+
+        assert_eq!(titles.unwrap(), ["existing", "missing"]);
+        assert!(notice.contains("missing"));
+        assert!(playback.output.is_none());
+        let session = playback.into_session().unwrap();
+        assert_eq!(session.current_track, 0);
+        assert_eq!(session.position, Duration::ZERO);
     }
 }

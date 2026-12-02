@@ -31,6 +31,7 @@ struct MetadataRequest {
 fn main() -> Result<(), Box<dyn Error>> {
     let volume_settings = settings::VolumeSettings::load();
     let initial_volume = volume_settings.initial;
+    let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let window = PlayerWindow::new()?;
     window.set_volume(initial_volume * 100.0);
 
@@ -46,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let worker = thread::Builder::new()
         .name("musicrab-audio".into())
         .spawn(move || {
-            audio::run(receiver, initial_volume, |update| {
+            audio::run(receiver, initial_volume, paths, |update| {
                 let request = update.track_changed.as_ref().map(|entry| MetadataRequest {
                     revision: revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
                     path: entry.path.clone(),
@@ -58,35 +59,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                 {
                     let _ = metadata_requests.send(request);
                 }
-            });
+            })
         })?;
 
     connect_controls(&window, &commands);
     let library = library::connect(&window, &commands)?;
     #[cfg(target_os = "linux")]
     let desktop = desktop::connect(&window, &commands);
-    let paths: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
-    if !paths.is_empty() {
-        commands.send(Command::Open { paths, start: 0 })?;
-    }
 
     let result = window.run();
+    let _ = commands.send(Command::Shutdown);
     #[cfg(target_os = "linux")]
     if let Some(desktop) = desktop {
         desktop.shutdown();
     }
-    let _ = commands.send(Command::Shutdown);
     library.shutdown();
     if result.is_ok()
         && let Err(error) = volume_settings.save(window.get_volume() / 100.0)
     {
         eprintln!("Could not save the volume: {error}");
     }
-    worker
+    let session = worker
         .join()
         .map_err(|_| "audio thread stopped unexpectedly")?;
     let _ = metadata_worker.join();
     result?;
+    if let Some(session) = session
+        && let Err(error) = session.save()
+    {
+        eprintln!("Could not save the playback session. {error}");
+    }
     Ok(())
 }
 

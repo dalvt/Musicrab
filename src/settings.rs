@@ -1,10 +1,54 @@
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::audio::INITIAL_VOLUME;
+
+const SESSION_FILE: &str = "playback-session.json";
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+pub struct PlaybackSession {
+    pub paths: Vec<OsString>,
+    pub current_track: usize,
+    pub position: Duration,
+}
+
+impl PlaybackSession {
+    pub fn load() -> io::Result<Option<Self>> {
+        let Some(path) = config_path(SESSION_FILE) else {
+            return Ok(None);
+        };
+        Self::load_from(&path)
+    }
+
+    fn load_from(path: &Path) -> io::Result<Option<Self>> {
+        match fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        if let Some(path) = config_path(SESSION_FILE) {
+            self.save_to(&path)?;
+        }
+        Ok(())
+    }
+
+    fn save_to(&self, path: &Path) -> io::Result<()> {
+        write_config(path, &serde_json::to_vec(self)?)
+    }
+}
 
 pub struct VolumeSettings {
     path: Option<PathBuf>,
@@ -62,6 +106,37 @@ pub fn write_config(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_session_round_trips_native_paths_and_precise_position() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("musicrab").join(SESSION_FILE);
+        let first = directory.path().join("first.flac").into_os_string();
+        #[cfg(unix)]
+        let second = {
+            use std::os::unix::ffi::OsStringExt;
+            directory
+                .path()
+                .join(OsString::from_vec(b"track-\xff.wav".to_vec()))
+                .into_os_string()
+        };
+        #[cfg(not(unix))]
+        let second = directory.path().join("track.wav").into_os_string();
+        let session = PlaybackSession {
+            paths: vec![first.clone(), second, first],
+            current_track: 1,
+            position: Duration::from_nanos(8_123_456_789),
+        };
+
+        assert_eq!(PlaybackSession::load_from(&file).unwrap(), None);
+        session.save_to(&file).unwrap();
+        assert_eq!(PlaybackSession::load_from(&file).unwrap(), Some(session));
+        fs::write(&file, b"{\"paths\":").unwrap();
+        assert_eq!(
+            PlaybackSession::load_from(&file).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
 
     #[test]
     fn volume_is_written_only_when_changed_and_restored() {
