@@ -19,10 +19,12 @@ use std::{
 
 use audio::{Command, Direction, Navigation, QueueChange, TrackChange, Update};
 use slint::{
-    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak,
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak,
 };
 
 slint::include_modules!();
+
+const DEFAULT_ACCENT: Color = Color::from_rgb_u8(168, 180, 204);
 
 struct MetadataRequest {
     revision: usize,
@@ -119,16 +121,21 @@ fn read_metadata(
         if revision.load(Ordering::Relaxed) != request.revision {
             continue;
         }
+        let artwork = tags.cover.as_ref().map(metadata::artwork_theme);
         let revision = Arc::clone(&revision);
         let _ = window.upgrade_in_event_loop(move |window| {
             if revision.load(Ordering::Relaxed) == request.revision {
-                show_metadata(window, tags);
+                show_metadata(window, tags, artwork);
             }
         });
     }
 }
 
-fn show_metadata(window: PlayerWindow, tags: metadata::TrackMetadata) {
+fn show_metadata(
+    window: PlayerWindow,
+    tags: metadata::TrackMetadata,
+    artwork: Option<metadata::ArtworkTheme>,
+) {
     if let Some(title) = tags.title {
         window.set_track_title(title.into());
     }
@@ -142,12 +149,20 @@ fn show_metadata(window: PlayerWindow, tags: metadata::TrackMetadata) {
     window.set_track_artist(tags.artist.into());
     window.set_track_album(tags.album.into());
     if let Some(cover) = tags.cover {
-        let (width, height) = cover.dimensions();
-        let pixels =
-            SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(cover.as_raw(), width, height);
-        window.set_track_cover(Image::from_rgba8(pixels));
+        window.set_track_cover(rgba_image(&cover));
+    }
+    if let Some(theme) = artwork {
+        let [red, green, blue] = theme.accent;
+        window.set_artwork_backdrop(rgba_image(&theme.backdrop));
+        window.set_accent(Color::from_rgb_u8(red, green, blue));
     }
     window.invoke_desktop_state_changed();
+}
+
+fn rgba_image(image: &image::RgbaImage) -> Image {
+    let (width, height) = image.dimensions();
+    let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(image.as_raw(), width, height);
+    Image::from_rgba8(pixels)
 }
 
 fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
@@ -331,6 +346,8 @@ fn update_window(window: PlayerWindow, update: Update) {
         window.set_track_artist(Default::default());
         window.set_track_album(Default::default());
         window.set_track_cover(Image::default());
+        window.set_artwork_backdrop(Image::default());
+        window.set_accent(DEFAULT_ACCENT);
     }
     window.set_track_duration(
         update

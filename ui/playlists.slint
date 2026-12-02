@@ -1,4 +1,5 @@
 import { Button, ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { JournalTheme } from "journal.slint";
 
 export enum PlaylistAction { refresh, select, create, update, rename, load }
 
@@ -98,7 +99,7 @@ export component PlaylistsPanel inherits Rectangle {
 
         if root.message != "" : Text {
             text: root.message;
-            color: root.error ? #ffb7bf : #a4ddce;
+            color: root.error ? JournalTheme.error : #a4ddce;
             font-size: 12px;
             min-width: 0px;
             overflow: elide;
@@ -106,14 +107,14 @@ export component PlaylistsPanel inherits Rectangle {
 
         if !root.has-selection && !root.editing-name && root.message == "" : Text {
             text: root.busy ? "Loading playlists…" : "Save the current queue to create a playlist.";
-            color: #a9b3d1;
+            color: JournalTheme.muted;
             vertical-stretch: 1;
             vertical-alignment: center;
         }
 
         if root.has-selection && root.tracks.length == 0 && !root.editing-name : Text {
             text: "This playlist is empty.";
-            color: #a9b3d1;
+            color: JournalTheme.muted;
             vertical-stretch: 1;
             vertical-alignment: center;
         }
@@ -128,12 +129,12 @@ export component PlaylistsPanel inherits Rectangle {
                 width: parent.width;
                 height: 31px;
                 border-radius: 6px;
-                background: Math.mod(index, 2) == 0 ? #1d2538 : transparent;
+                background: Math.mod(index, 2) == 0 ? #ffffff0b : transparent;
                 Text {
                     x: 12px;
                     width: parent.width - 24px;
                     text: track;
-                    color: #d9def0;
+                    color: JournalTheme.text;
                     overflow: elide;
                     vertical-alignment: center;
                 }

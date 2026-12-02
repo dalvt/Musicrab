@@ -1,0 +1,360 @@
+import { Slider } from "std-widgets.slint";
+
+export enum JournalIcon {
+    none, disc, sidebar, queue, library, playlists, folder, focus-view, exit-focus,
+    previous, play, pause, next, shuffle, repeat, volume, up, down, remove,
+}
+
+export global JournalTheme {
+    out property <color> base: #090b0f;
+    out property <color> surface: #11141a;
+    out property <color> rail: #0d1015;
+    out property <color> text: #f4f5f8;
+    out property <color> muted: #b1b7c4;
+    out property <color> line: #333944;
+    out property <color> accent: #a8b4cc;
+    out property <color> error: #ffb8c1;
+}
+
+export component JournalGlyph inherits Rectangle {
+    in property <JournalIcon> symbol;
+    in property <color> tint: JournalTheme.text;
+    min-width: 18px;
+    min-height: 18px;
+    accessible-role: none;
+
+    pure function outline(symbol: JournalIcon) -> string {
+        if symbol == JournalIcon.disc { return "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M12 10 A2 2 0 1 0 12 14 A2 2 0 1 0 12 10 Z M5.8 11 A6.3 6.3 0 0 1 11 5.8 M13 18.2 A6.3 6.3 0 0 0 18.2 13"; }
+        if symbol == JournalIcon.sidebar { return "M4 5 H20 V19 H4 Z M9 5 V19"; }
+        if symbol == JournalIcon.queue { return "M4 6 H18 M4 12 H14 M4 18 H12 M17 14 L21 17 L17 20 Z"; }
+        if symbol == JournalIcon.library { return "M4 5 H7 V19 H4 Z M10 5 H13 V19 H10 Z M16 6 L19 5 L22 18 L19 19 Z"; }
+        if symbol == JournalIcon.playlists { return "M4 7 L12 3 L20 7 L12 11 Z M4 12 L12 16 L20 12 M4 17 L12 21 L20 17"; }
+        if symbol == JournalIcon.folder { return "M3 6 H10 L12 8 H21 V19 H3 Z"; }
+        if symbol == JournalIcon.focus-view { return "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15"; }
+        if symbol == JournalIcon.exit-focus { return "M4 9 H9 V4 M15 4 V9 H20 M20 15 H15 V20 M9 20 V15 H4"; }
+        if symbol == JournalIcon.previous { return "M5 6 V18 M18 6 L8 12 L18 18 Z"; }
+        if symbol == JournalIcon.play { return "M8 5 L19 12 L8 19 Z"; }
+        if symbol == JournalIcon.pause { return "M8 5 H10 V19 H8 Z M14 5 H16 V19 H14 Z"; }
+        if symbol == JournalIcon.next { return "M19 6 V18 M6 6 L16 12 L6 18 Z"; }
+        if symbol == JournalIcon.shuffle { return "M4 6 H7 C11 6 13 18 17 18 H21 M17 14 L21 18 L17 22 M4 18 H7 C11 18 13 6 17 6 H21 M17 2 L21 6 L17 10"; }
+        if symbol == JournalIcon.repeat { return "M4 11 V8 Q4 5 7 5 H20 M17 2 L20 5 L17 8 M20 13 V16 Q20 19 17 19 H4 M7 16 L4 19 L7 22"; }
+        if symbol == JournalIcon.volume { return "M4 9 H7 L12 5 V19 L7 15 H4 Z M15 8 Q19 12 15 16 M18 5 Q24 12 18 19"; }
+        if symbol == JournalIcon.up { return "M6 14 L12 8 L18 14"; }
+        if symbol == JournalIcon.down { return "M6 10 L12 16 L18 10"; }
+        if symbol == JournalIcon.remove { return "M6 6 L18 18 M18 6 L6 18"; }
+        return "M0 0";
+    }
+
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.tint;
+        stroke-width: 1.6px;
+        fill: root.symbol == JournalIcon.play || root.symbol == JournalIcon.pause
+            ? root.tint : transparent;
+        commands: root.outline(root.symbol);
+    }
+}
+
+export component JournalButton inherits Rectangle {
+    in property <JournalIcon> symbol;
+    in property <string> label;
+    in property <bool> icon-only;
+    in property <bool> align-start;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    in property <bool> checkable;
+    in property <bool> primary;
+    in property <bool> outlined;
+    in property <length> size: 34px;
+    in property <color> accent: JournalTheme.accent;
+    callback clicked();
+
+    min-width: root.icon-only ? root.size : content.min-width + 20px;
+    max-width: root.icon-only ? root.size : 100000px;
+    horizontal-stretch: root.align-start ? 1 : 0;
+    min-height: root.size;
+    preferred-height: root.size;
+    max-height: root.size;
+    border-radius: root.primary ? root.size / 2 : 7px;
+    border-width: keys.has-focus || root.outlined ? 1px : 0px;
+    border-color: keys.has-focus ? root.accent : JournalTheme.line;
+    background: root.primary && root.enabled ? root.accent
+        : (root.selected ? root.accent.with-alpha(0.16)
+        : (mouse.has-hover && root.enabled ? #ffffff12 : transparent));
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if root.enabled { root.clicked(); }
+    }
+
+    private property <color> foreground: !root.enabled ? #707682
+        : (root.primary ? JournalTheme.base : (root.selected ? root.accent : JournalTheme.text));
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-released(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    content := HorizontalLayout {
+        x: root.icon-only ? 0px : 10px;
+        width: parent.width - self.x * 2;
+        height: parent.height;
+        alignment: root.align-start && !root.icon-only ? start : center;
+        spacing: 7px;
+
+        if root.symbol != JournalIcon.none : JournalGlyph {
+            cross-axis-self-alignment: center;
+            width: root.primary ? 22px : 18px;
+            height: self.width;
+            symbol: root.symbol;
+            tint: root.foreground;
+        }
+        if !root.icon-only : Text {
+            text: root.label;
+            color: root.foreground;
+            font-size: 13px;
+            font-weight: root.selected ? 650 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    mouse := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            keys.focus();
+            root.clicked();
+        }
+    }
+
+    Tooltip {
+        text: @markdown("\{root.icon-only ? root.label : ""}");
+    }
+}
+
+export component JournalCover inherits Rectangle {
+    in property <image> art;
+    in property <color> accent: JournalTheme.accent;
+    border-radius: min(14px, self.width * 0.16);
+    border-width: 1px;
+    border-color: #ffffff18;
+    background: @linear-gradient(145deg, #242932, #111318 68%);
+    clip: true;
+
+    if root.art.width > 0 : Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.art;
+        image-fit: contain;
+    }
+    if root.art.width == 0 : JournalGlyph {
+        width: max(18px, parent.width * 0.48);
+        height: self.width;
+        symbol: JournalIcon.disc;
+        tint: root.accent.with-alpha(0.75);
+    }
+}
+
+export component JournalTransport inherits HorizontalLayout {
+    in property <bool> has-track;
+    in property <bool> playing;
+    in property <bool> can-previous;
+    in property <bool> can-next;
+    in property <bool> large;
+    in property <color> accent: JournalTheme.accent;
+    callback previous();
+    callback toggle();
+    callback next();
+    alignment: center;
+    spacing: root.large ? 14px : 6px;
+
+    JournalButton {
+        cross-axis-self-alignment: center;
+        label: "Previous track";
+        symbol: JournalIcon.previous;
+        icon-only: true;
+        enabled: root.has-track && root.can-previous;
+        size: root.large ? 42px : 32px;
+        clicked => { root.previous(); }
+    }
+    JournalButton {
+        cross-axis-self-alignment: center;
+        label: root.playing ? "Pause" : "Play";
+        symbol: root.playing ? JournalIcon.pause : JournalIcon.play;
+        icon-only: true;
+        primary: true;
+        accent: root.accent;
+        enabled: root.has-track;
+        size: root.large ? 54px : 38px;
+        clicked => { root.toggle(); }
+    }
+    JournalButton {
+        cross-axis-self-alignment: center;
+        label: "Next track";
+        symbol: JournalIcon.next;
+        icon-only: true;
+        enabled: root.has-track && root.can-next;
+        size: root.large ? 42px : 32px;
+        clicked => { root.next(); }
+    }
+}
+
+export component JournalModes inherits HorizontalLayout {
+    in property <bool> shuffle;
+    in property <int> repeat-mode;
+    in property <color> accent: JournalTheme.accent;
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    alignment: center;
+    spacing: 4px;
+
+    JournalButton {
+        cross-axis-self-alignment: center;
+        symbol: JournalIcon.shuffle;
+        label: "Shuffle";
+        selected: root.shuffle;
+        checkable: true;
+        accent: root.accent;
+        size: 32px;
+        clicked => { root.toggle-shuffle(); }
+    }
+    JournalButton {
+        cross-axis-self-alignment: center;
+        symbol: JournalIcon.repeat;
+        label: root.repeat-mode == 1 ? "Repeat all" : (root.repeat-mode == 2 ? "Repeat one" : "Repeat off");
+        selected: root.repeat-mode != 0;
+        accent: root.accent;
+        size: 32px;
+        clicked => { root.cycle-repeat(); }
+    }
+}
+
+component JournalSlider inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <float> maximum: 100;
+    in property <color> accent: JournalTheme.accent;
+    in-out property <float> value;
+    callback changed(float);
+    callback released(float);
+    min-width: 44px;
+    height: 21px;
+    border-radius: 6px;
+    border-width: input.has-focus ? 1px : 0px;
+    border-color: root.accent;
+    forward-focus: input;
+
+    private property <float> progress: clamp(root.value / root.maximum, 0, 1);
+
+    rail := Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: JournalTheme.line;
+
+        Rectangle {
+            x: 0px;
+            width: parent.width * root.progress;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: root.accent;
+        }
+    }
+    if root.enabled : Rectangle {
+        width: 10px;
+        height: self.width;
+        x: rail.x + rail.width * root.progress - self.width / 2;
+        border-radius: self.width / 2;
+        background: root.accent;
+    }
+    input := Slider {
+        width: parent.width;
+        height: parent.height;
+        opacity: 0;
+        accessible-label: root.label;
+        enabled: root.enabled;
+        maximum: root.maximum;
+        step: 5;
+        value <=> root.value;
+        changed(value) => { root.changed(value); }
+        released(value) => { root.released(value); }
+    }
+}
+
+export component JournalVolume inherits HorizontalLayout {
+    in property <color> accent: JournalTheme.accent;
+    in-out property <float> value;
+    callback changed-value(float);
+    spacing: 5px;
+
+    JournalGlyph {
+        cross-axis-self-alignment: center;
+        width: 17px;
+        height: 17px;
+        symbol: JournalIcon.volume;
+        tint: JournalTheme.muted;
+    }
+    JournalSlider {
+        min-width: 54px;
+        label: "Volume";
+        accent: root.accent;
+        value <=> root.value;
+        changed(value) => { root.changed-value(value); }
+    }
+}
+
+export component JournalTimeline inherits VerticalLayout {
+    in-out property <float> position;
+    in property <float> duration;
+    in property <bool> has-track;
+    in property <bool> remaining;
+    in property <color> accent: JournalTheme.accent;
+    callback edit-started();
+    callback seek(float);
+    spacing: 1px;
+
+    pure function timestamp(seconds: float) -> string {
+        let whole = floor(max(seconds, 0));
+        let minutes = floor(whole / 60);
+        let rest = whole - minutes * 60;
+        return "\{minutes}:\{rest < 10 ? "0" : ""}\{rest}";
+    }
+
+    JournalSlider {
+        label: "Playback position";
+        accent: root.accent;
+        enabled: root.has-track && root.duration > 0;
+        maximum: max(1, root.duration);
+        value <=> root.position;
+        changed(_) => { root.edit-started(); }
+        released(value) => { root.seek(value); }
+    }
+    HorizontalLayout {
+        Text {
+            text: root.timestamp(root.position);
+            color: JournalTheme.muted;
+            font-size: 11px;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.duration <= 0 ? "–:––"
+                : (root.remaining ? "−" + root.timestamp(root.duration - root.position) : root.timestamp(root.duration));
+            color: JournalTheme.muted;
+            font-size: 11px;
+        }
+    }
+}

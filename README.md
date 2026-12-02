@@ -23,6 +23,13 @@ PNG cover when available. It reads tags as tracks become current and updates
 their titles in the queue. Files without a title or cover use the filename or
 the default artwork.
 
+The dark Journal interface puts the current track in the queue and keeps
+playback controls available across views. Use the sidebar button beside the
+Musicrab name to collapse or expand navigation. Choose **Focus** for a larger
+cover and track controls, and select **Exit focus** or press **Esc** to return.
+The software renderer uses a small, pre-blurred background derived from the
+current cover. Tracks without embedded art use a neutral background.
+
 On Linux, Musicrab supports desktop media keys and MPRIS playback controls.
 Musicrab saves the volume when the window closes and restores it at the next
 launch. It also saves the queue, selected track, and playback position. The

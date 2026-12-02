@@ -1,5 +1,9 @@
-import { Button, ComboBox, LineEdit, ListView, Palette, Slider } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ListView, Palette } from "std-widgets.slint";
 import { PlaylistsPanel, PlaylistAction } from "playlists.slint";
+import {
+    JournalButton, JournalCover, JournalGlyph, JournalIcon, JournalModes, JournalTheme,
+    JournalTimeline, JournalTransport, JournalVolume
+} from "journal.slint";
 export { PlaylistAction }
 
 enum PlayerTab { queue, library, playlists }
@@ -14,58 +18,22 @@ export struct QueueRow {
     title: string,
 }
 
-component RecordArtwork inherits Rectangle {
-    in property <bool> playing;
-    border-radius: 18px;
-    border-width: 1px;
-    border-color: #50537b;
-    background: @linear-gradient(138deg, #29294b 0%, #1a2442 56%, #203e56 100%);
-    clip: true;
-
-    Rectangle {
-        width: parent.width * 0.76;
-        height: self.width;
-        border-radius: self.width / 2;
-        border-width: 1px;
-        border-color: #666a927f;
-        background: @linear-gradient(128deg, #1f1c32 0%, #151b2a 62%, #242a43 100%);
-
-        for groove in 5 : Rectangle {
-            width: parent.width * (0.89 - groove * 0.11);
-            height: self.width;
-            border-radius: self.width / 2;
-            border-width: 1px;
-            border-color: #b7c2f02a;
-        }
-
-        Rectangle {
-            width: parent.width * 0.29;
-            height: self.width;
-            border-radius: self.width / 2;
-            background: root.playing ? #9ce4fa : #a6b1e1;
-
-            Rectangle {
-                width: 7px;
-                height: self.width;
-                border-radius: self.width / 2;
-                background: #1e253e;
-            }
-        }
-    }
-}
-
 component TrackRow inherits Rectangle {
     in property <string> track-title;
     in property <string> track-subtitle;
+    in property <image> art;
     in property <bool> two-lines;
     in property <bool> current;
+    in property <color> accent: JournalTheme.accent;
     callback activated();
 
-    height: root.two-lines ? 46px : 39px;
+    height: root.current ? 78px : (root.two-lines ? 50px : 44px);
     border-radius: 7px;
     border-width: keys.has-focus ? 1px : 0px;
-    border-color: #9dcbfa;
-    background: root.current ? #263955 : (mouse.has-hover ? #222b41 : transparent);
+    border-color: root.accent;
+    background: root.current
+        ? @linear-gradient(95deg, root.accent.with-alpha(0.20), root.accent.with-alpha(0.07))
+        : (mouse.has-hover ? #ffffff0c : transparent);
     forward-focus: keys;
     accessible-role: button;
     accessible-label: root.current
@@ -75,7 +43,7 @@ component TrackRow inherits Rectangle {
 
     keys := FocusScope {
         key-released(event) => {
-            if event.text == Key.Return || event.text == " " {
+            if event.text == Key.Return || event.text == Key.Space {
                 root.activated();
                 return accept;
             }
@@ -85,8 +53,16 @@ component TrackRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 12px;
-        spacing: 10px;
+        padding-right: 10px;
+        spacing: 11px;
+
+        if root.current : JournalCover {
+            cross-axis-self-alignment: center;
+            width: 54px;
+            height: self.width;
+            art: root.art;
+            accent: root.accent;
+        }
 
         VerticalLayout {
             alignment: center;
@@ -95,23 +71,20 @@ component TrackRow inherits Rectangle {
             horizontal-stretch: 1;
             Text {
                 text: root.track-title;
-                color: root.current ? #d4ebff : #d9def0;
+                color: JournalTheme.text;
+                font-family: root.current ? "DejaVu Serif" : "";
+                font-size: root.current ? 22px : 14px;
+                font-weight: root.current ? 500 : 550;
                 overflow: elide;
                 min-width: 0px;
             }
             if root.track-subtitle != "" : Text {
                 text: root.track-subtitle;
-                color: #a9b3d1;
+                color: JournalTheme.muted;
                 font-size: 12px;
                 overflow: elide;
                 min-width: 0px;
             }
-        }
-        if root.current : Text {
-            text: "Current";
-            color: #9dcbfa;
-            font-size: 12px;
-            vertical-alignment: center;
         }
     }
 
@@ -126,17 +99,19 @@ component TrackRow inherits Rectangle {
 
 export component PlayerWindow inherits Window {
     title: "Musicrab";
-    preferred-width: 820px;
-    preferred-height: 574px;
-    min-width: 560px;
-    min-height: 510px;
-    background: #111420;
+    preferred-width: 960px;
+    preferred-height: 680px;
+    min-width: root.focus-mode ? 348px : 660px;
+    min-height: root.focus-mode ? 480px : 470px;
+    background: JournalTheme.base;
     default-font-size: 14px;
 
     in property <string> track-title;
     in property <string> track-artist;
     in property <string> track-album;
     in property <image> track-cover;
+    in property <image> artwork-backdrop;
+    in property <color> accent: JournalTheme.accent;
     in property <[QueueRow]> queue-rows;
     in property <[LibraryRow]> library-tracks;
     in property <[string]> library-folders;
@@ -162,16 +137,26 @@ export component PlayerWindow inherits Window {
     in property <int> track-revision;
     in property <string> error-message;
     in-out property <float> volume;
+
     private property <float> seek-position;
     private property <bool> editing-position;
+    private property <bool> sidebar-compact;
+    private property <bool> focus-mode;
     private property <PlayerTab> active-tab;
     private property <bool> show-queue: root.active-tab == PlayerTab.queue;
     private property <bool> show-library: root.active-tab == PlayerTab.library;
     private property <bool> show-playlists: root.active-tab == PlayerTab.playlists;
     private property <int> folder-index;
     private property <bool> has-track: root.current-track >= 0;
-    private property <color> text-color: #f3f4ff;
-    private property <color> subdued: #a9b3d1;
+    private property <string> track-byline: root.track-artist != "" && root.track-album != ""
+        ? "\{root.track-artist} · \{root.track-album}"
+        : root.track-artist + root.track-album;
+    private property <string> section-count: root.show-queue
+        ? (root.queue-rows.length == 1 ? "1 track" : "\{root.queue-rows.length} tracks")
+        : (root.show-library
+        ? (root.library-scanning ? "Scanning folders…"
+        : (root.library-tracks.length == 1 ? "1 track" : "\{root.library-tracks.length} tracks"))
+        : (root.playlist-names.length == 1 ? "1 saved playlist" : "\{root.playlist-names.length} saved playlists"));
 
     callback open-files;
     callback toggle-playback;
@@ -212,8 +197,19 @@ export component PlayerWindow inherits Window {
         root.seek-position = root.playback-position;
     }
 
+    function submit-seek(value: float) {
+        root.editing-position = true;
+        root.seek(value);
+    }
+
+    function set-focus-view(active: bool) {
+        root.focus-mode = active;
+        shell.focus();
+        if !active { root.reveal-current-track(); }
+    }
+
     public function reveal-current-track() {
-        if root.has-track && root.show-queue {
+        if root.has-track && root.show-queue && !root.focus-mode {
             queue-list.ensure-row-visible(root.current-track, ScrollBehavior.instant);
         }
     }
@@ -224,7 +220,8 @@ export component PlayerWindow inherits Window {
 
     public function show-queue-tab() {
         root.active-tab = PlayerTab.queue;
-        root.reveal-current-track();
+        if root.focus-mode { root.set-focus-view(false); }
+        else { root.reveal-current-track(); }
     }
 
     public function close-playlist-form() {
@@ -235,384 +232,562 @@ export component PlayerWindow inherits Window {
         playlists-panel.reset-scroll();
     }
 
-    pure function timestamp(seconds: float) -> string {
-        let minutes = floor(seconds / 60);
-        let remainder = floor(seconds - minutes * 60);
-        let padding = remainder < 10 ? "0" : "";
-        return "\{minutes}:\{padding}\{remainder}";
+    if root.artwork-backdrop.width > 0 : Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.artwork-backdrop;
+        image-fit: fill;
     }
 
-    VerticalLayout {
-        padding: 24px;
-        spacing: 16px;
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(162deg, #0c0f1670 0%, #090b0f30 40%, #090b0fdb 100%);
+    }
 
-        HorizontalLayout {
-            height: 40px;
-            spacing: 12px;
-            Text {
-                text: "Musicrab";
-                color: root.text-color;
-                font-size: 23px;
-                font-weight: 700;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
+    shell := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if root.focus-mode && event.text == Key.Escape {
+                root.set-focus-view(false);
+                return accept;
             }
-            Button {
-                text: "Open files…";
-                enabled: !root.dialog-open;
-                clicked => { root.open-files(); }
-            }
-        }
-
-        Rectangle {
-            height: root.show-queue ? 200px : 144px;
-            background: #1a2032;
-            border-width: 1px;
-            border-color: #303952;
-            border-radius: 22px;
-
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 24px;
-
-                Rectangle {
-                    width: root.show-queue ? 168px : 112px;
-                    height: self.width;
-                    background: #151b2a;
-                    border-radius: 18px;
-                    clip: true;
-                    if root.track-cover.width > 0 : Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: root.track-cover;
-                        image-fit: contain;
-                    }
-                    if root.track-cover.width == 0 : RecordArtwork {
-                        width: parent.width;
-                        height: parent.height;
-                        playing: root.playing;
-                    }
-                }
-
-                VerticalLayout {
-                    alignment: center;
-                    spacing: root.show-queue ? 12px : 7px;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    if root.playing && root.show-queue : Text {
-                        text: "Now playing";
-                        color: #9dcbfa;
-                        font-size: 13px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: root.has-track ? root.track-title : "Open audio files";
-                        color: root.text-color;
-                        font-size: root.show-queue ? 30px : 24px;
-                        font-weight: 700;
-                        overflow: elide;
-                        min-width: 0px;
-                    }
-                    if root.track-artist != "" || root.track-album != "" : Text {
-                        text: root.track-artist != "" && root.track-album != ""
-                            ? "\{root.track-artist}  ·  \{root.track-album}"
-                            : root.track-artist + root.track-album;
-                        color: root.subdued;
-                        overflow: elide;
-                        min-width: 0px;
-                    }
-                    if !root.has-track : Text {
-                        text: "MP3, FLAC, WAV or Ogg Vorbis";
-                        color: root.subdued;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    if root.has-track : HorizontalLayout {
-                        spacing: 8px;
-                        Button {
-                            text: "Previous";
-                            min-height: 36px;
-                            enabled: root.can-go-previous;
-                            clicked => { root.previous-track(); }
-                        }
-                        Button {
-                            text: root.playing ? "Pause" : "Play";
-                            primary: true;
-                            min-width: 96px;
-                            min-height: 36px;
-                            clicked => { root.toggle-playback(); }
-                        }
-                        Button {
-                            text: "Next";
-                            min-height: 36px;
-                            enabled: root.can-go-next;
-                            clicked => { root.next-track(); }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                }
-            }
+            return reject;
         }
 
         VerticalLayout {
-            spacing: 4px;
-            Slider {
-                accessible-label: "Playback position";
-                enabled: root.has-track && root.track-duration > 0;
-                maximum: max(1, root.track-duration);
-                step: 5;
-                value <=> root.seek-position;
-                changed(_) => { root.editing-position = true; }
-                released(value) => {
-                    root.editing-position = true;
-                    root.seek(value);
-                }
-            }
-            HorizontalLayout {
-                Text {
-                    text: root.timestamp(root.seek-position);
-                    color: root.subdued;
-                    font-size: 12px;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: root.track-duration > 0 ? root.timestamp(root.track-duration) : "–:––";
-                    color: root.subdued;
-                    font-size: 12px;
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            Text {
-                text: "Volume";
-                color: root.subdued;
-                vertical-alignment: center;
-            }
-            Slider {
-                accessible-label: "Volume";
-                maximum: 100;
-                step: 5;
-                value <=> root.volume;
-                width: 120px;
-                changed(value) => { root.set-playback-volume(value / 100); }
-            }
-            Text {
-                text: "\{round(root.volume)}%";
-                color: root.subdued;
-                vertical-alignment: center;
-                width: 42px;
-            }
-            Text {
-                text: root.error-message;
-                color: #ffb7bf;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
+            Rectangle {
+                visible: !root.focus-mode;
                 min-width: 0px;
-                wrap: word-wrap;
-                font-size: 12px;
-            }
-        }
+                min-height: 0px;
+                max-height: root.focus-mode ? 0px : 100000px;
+                vertical-stretch: root.focus-mode ? 0 : 1;
 
-        Rectangle {
-            min-height: 114px;
-            vertical-stretch: 1;
-            background: #171c2b;
-            border-color: #303952;
-            border-width: 1px;
-            border-radius: 14px;
-
-            VerticalLayout {
-                padding: 12px;
-                spacing: 6px;
                 HorizontalLayout {
-                    height: 30px;
+                    Rectangle {
+                        width: root.sidebar-compact ? 58px : 169px;
+                        background: #0d1015ef;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                height: 46px;
+                                spacing: 4px;
+                                if !root.sidebar-compact : Text {
+                                    text: "Musicrab";
+                                    color: JournalTheme.text;
+                                    font-size: 17px;
+                                    font-weight: 700;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                JournalButton {
+                                    cross-axis-self-alignment: center;
+                                    size: 34px;
+                                    symbol: JournalIcon.sidebar;
+                                    label: root.sidebar-compact ? "Expand sidebar" : "Collapse sidebar";
+                                    icon-only: true;
+                                    accent: root.accent;
+                                    clicked => { root.sidebar-compact = !root.sidebar-compact; }
+                                }
+                            }
+
+                            JournalButton {
+                                size: 39px;
+                                symbol: JournalIcon.queue;
+                                icon-only: root.sidebar-compact;
+                                align-start: true;
+                                label: "Queue";
+                                selected: root.show-queue;
+                                accent: root.accent;
+                                clicked => { root.show-queue-tab(); }
+                            }
+                            JournalButton {
+                                size: 39px;
+                                symbol: JournalIcon.library;
+                                icon-only: root.sidebar-compact;
+                                align-start: true;
+                                label: "Library";
+                                selected: root.show-library;
+                                accent: root.accent;
+                                clicked => { root.active-tab = PlayerTab.library; }
+                            }
+                            JournalButton {
+                                size: 39px;
+                                symbol: JournalIcon.playlists;
+                                icon-only: root.sidebar-compact;
+                                align-start: true;
+                                label: "Playlists";
+                                selected: root.show-playlists;
+                                accent: root.accent;
+                                clicked => {
+                                    if !root.show-playlists {
+                                        root.active-tab = PlayerTab.playlists;
+                                        root.playlist-action(PlaylistAction.refresh, "");
+                                    }
+                                }
+                            }
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                    }
+
+                    Rectangle { width: 1px; background: #ffffff14; }
+
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 12px;
+                        horizontal-stretch: 1;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 1px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: root.show-queue ? "Queue" : (root.show-library ? "Library" : "Playlists");
+                                    color: JournalTheme.text;
+                                    font-family: "DejaVu Serif";
+                                    font-size: 43px;
+                                    font-weight: 500;
+                                }
+                                Text {
+                                    text: root.section-count;
+                                    color: JournalTheme.muted;
+                                    font-size: 12px;
+                                }
+                            }
+                            JournalButton {
+                                cross-axis-self-alignment: center;
+                                label: "Focus";
+                                symbol: JournalIcon.focus-view;
+                                accent: root.accent;
+                                clicked => { root.set-focus-view(true); }
+                            }
+                            JournalButton {
+                                cross-axis-self-alignment: center;
+                                label: "Open files…";
+                                symbol: JournalIcon.folder;
+                                outlined: true;
+                                accent: root.accent;
+                                enabled: !root.dialog-open;
+                                clicked => { root.open-files(); }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: #ffffff20; }
+
+                        if root.show-queue && root.queue-rows.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 9px;
+                            vertical-stretch: 1;
+                            JournalGlyph {
+                                cross-axis-self-alignment: center;
+                                width: 43px;
+                                height: 43px;
+                                symbol: JournalIcon.queue;
+                                tint: root.accent;
+                            }
+                            Text {
+                                text: "Your queue is empty";
+                                color: JournalTheme.text;
+                                font-family: "DejaVu Serif";
+                                font-size: 25px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Open files or add tracks from your library.";
+                                color: JournalTheme.muted;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        queue-list := ListView {
+                            visible: root.show-queue && root.queue-rows.length > 0;
+                            min-height: 0px;
+                            max-height: self.visible ? 100000px : 0px;
+                            vertical-stretch: self.visible ? 1 : 0;
+                            accessible-label: "Playback queue";
+                            for track[index] in root.queue-rows : Rectangle {
+                                width: parent.width;
+                                height: active-row.height + 4px;
+
+                                HorizontalLayout {
+                                    height: active-row.height;
+                                    spacing: 6px;
+                                    active-row := TrackRow {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        track-title: track.title;
+                                        track-subtitle: self.current ? root.track-byline : "";
+                                        current: index == root.current-track;
+                                        art: root.track-cover;
+                                        accent: root.accent;
+                                        activated => { root.play-track(track.id); }
+                                    }
+                                    JournalButton {
+                                        cross-axis-self-alignment: center;
+                                        symbol: JournalIcon.up;
+                                        label: "Move \{track.title} up";
+                                        icon-only: true;
+                                        size: 31px;
+                                        enabled: index > 0;
+                                        clicked => { root.move-queue-track(track.id, true); }
+                                    }
+                                    JournalButton {
+                                        cross-axis-self-alignment: center;
+                                        symbol: JournalIcon.down;
+                                        label: "Move \{track.title} down";
+                                        icon-only: true;
+                                        size: 31px;
+                                        enabled: index + 1 < root.queue-rows.length;
+                                        clicked => { root.move-queue-track(track.id, false); }
+                                    }
+                                    JournalButton {
+                                        cross-axis-self-alignment: center;
+                                        symbol: JournalIcon.remove;
+                                        label: "Remove \{track.title} from queue";
+                                        icon-only: true;
+                                        size: 31px;
+                                        clicked => { root.remove-queue-track(track.id); }
+                                    }
+                                }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #ffffff14; }
+                            }
+                        }
+
+                        if root.show-library : HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                placeholder-text: "Search tracks";
+                                accessible-label: "Search library";
+                                min-width: 98px;
+                                text <=> root.library-query;
+                                edited(_) => { root.search-library(); }
+                            }
+                            Button {
+                                text: "Add folder…";
+                                enabled: !root.dialog-open && !root.library-scanning;
+                                clicked => { root.add-library-folder(); }
+                            }
+                            Button {
+                                text: "Refresh";
+                                enabled: !root.library-scanning && root.library-folders.length > 0;
+                                clicked => { root.refresh-library(); }
+                            }
+                        }
+                        if root.show-library && root.library-folders.length > 0 : HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Folders";
+                                color: JournalTheme.muted;
+                                vertical-alignment: center;
+                            }
+                            ComboBox {
+                                model: root.library-folders;
+                                current-index <=> root.folder-index;
+                                accessible-label: "Library folders";
+                                min-width: 100px;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Remove folder";
+                                enabled: !root.library-scanning;
+                                clicked => { root.remove-library-folder(root.folder-index); }
+                            }
+                        }
+                        if root.show-library && root.library-notice != "" : Text {
+                            text: root.library-notice;
+                            color: JournalTheme.error;
+                            font-size: 12px;
+                            min-width: 0px;
+                            overflow: elide;
+                        }
+                        if root.show-library && !root.library-scanning && root.library-tracks.length == 0 : Text {
+                            text: root.library-folders.length == 0 ? "Add a folder to find local music."
+                                : (root.library-query == "" ? "No supported audio files found." : "No matching tracks.");
+                            color: JournalTheme.muted;
+                            vertical-alignment: center;
+                            vertical-stretch: 1;
+                        }
+                        library-list := ListView {
+                            visible: root.show-library && root.library-tracks.length > 0;
+                            min-height: 0px;
+                            max-height: self.visible ? 100000px : 0px;
+                            vertical-stretch: self.visible ? 1 : 0;
+                            accessible-label: "Library tracks";
+                            for track[index] in root.library-tracks : HorizontalLayout {
+                                width: parent.width;
+                                height: 50px;
+                                spacing: 7px;
+                                TrackRow {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    two-lines: true;
+                                    track-title: track.title;
+                                    track-subtitle: track.subtitle;
+                                    activated => { root.play-library-track(index); }
+                                }
+                                JournalButton {
+                                    cross-axis-self-alignment: center;
+                                    label: "Add";
+                                    outlined: true;
+                                    accessible-label: "Add \{track.title} to queue";
+                                    clicked => { root.add-library-track(index); }
+                                }
+                            }
+                        }
+
+                        if root.show-playlists : HorizontalLayout {
+                            JournalButton {
+                                label: "Save queue as…";
+                                symbol: JournalIcon.playlists;
+                                outlined: true;
+                                enabled: root.queue-rows.length > 0 && !root.playlists-busy
+                                    && !playlists-panel.editing-name;
+                                clicked => { playlists-panel.create-from-queue(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        playlists-panel := PlaylistsPanel {
+                            visible: root.show-playlists;
+                            min-height: 0px;
+                            max-height: self.visible ? 100000px : 0px;
+                            vertical-stretch: self.visible ? 1 : 0;
+                            names: root.playlist-names;
+                            tracks: root.playlist-tracks;
+                            selected-index <=> root.playlist-index;
+                            busy: root.playlists-busy;
+                            can-save: root.queue-rows.length > 0;
+                            message: root.playlist-message;
+                            error: root.playlist-error;
+                            action(action, name) => { root.playlist-action(action, name); }
+                        }
+                    }
+                }
+            }
+
+            if root.focus-mode : VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 10px;
+                padding-bottom: 6px;
+                spacing: 4px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    height: 40px;
                     spacing: 8px;
-                    Button {
-                        text: root.queue-rows.length == 0 ? "Queue" : "Queue (\{root.queue-rows.length})";
-                        primary: root.show-queue;
-                        min-width: 72px;
-                        clicked => { root.show-queue-tab(); }
+                    JournalButton {
+                        cross-axis-self-alignment: center;
+                        label: "Exit focus";
+                        symbol: JournalIcon.exit-focus;
+                        accent: root.accent;
+                        clicked => { root.set-focus-view(false); }
                     }
-                    Button {
-                        text: "Library";
-                        primary: root.show-library;
-                        min-width: 72px;
-                        clicked => { root.active-tab = PlayerTab.library; }
+                    Rectangle { horizontal-stretch: 1; }
+                    JournalButton {
+                        cross-axis-self-alignment: center;
+                        label: "Open files…";
+                        symbol: JournalIcon.folder;
+                        outlined: true;
+                        enabled: !root.dialog-open;
+                        clicked => { root.open-files(); }
                     }
-                    Button {
-                        text: "Playlists";
-                        primary: root.show-playlists;
-                        clicked => {
-                            if !root.show-playlists {
-                                root.active-tab = PlayerTab.playlists;
-                                root.playlist-action(PlaylistAction.refresh, "");
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        width: min(420px, parent.width);
+                        x: (parent.width - self.width) / 2;
+                        height: parent.height;
+                        alignment: center;
+                        spacing: root.height < 540px ? 8px : 13px;
+
+                        JournalCover {
+                            cross-axis-self-alignment: center;
+                            width: min(280px, root.height * 0.39);
+                            height: self.width;
+                            art: root.track-cover;
+                            accent: root.accent;
+                        }
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text {
+                                text: root.has-track ? root.track-title : "Choose a track";
+                                color: JournalTheme.text;
+                                font-family: "DejaVu Serif";
+                                font-weight: 550;
+                                font-size: root.height < 540px ? 27px : 34px;
+                                horizontal-alignment: center;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                            if root.track-artist != "" : Text {
+                                text: root.track-artist;
+                                color: JournalTheme.text;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                            if root.track-album != "" : Text {
+                                text: root.track-album;
+                                color: JournalTheme.muted;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                        }
+                        JournalTimeline {
+                            accent: root.accent;
+                            position <=> root.seek-position;
+                            duration: root.track-duration;
+                            has-track: root.has-track;
+                            remaining: true;
+                            edit-started => { root.editing-position = true; }
+                            seek(value) => { root.submit-seek(value); }
+                        }
+                        JournalTransport {
+                            has-track: root.has-track;
+                            playing: root.playing;
+                            can-previous: root.can-go-previous;
+                            can-next: root.can-go-next;
+                            accent: root.accent;
+                            large: true;
+                            previous => { root.previous-track(); }
+                            toggle => { root.toggle-playback(); }
+                            next => { root.next-track(); }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 11px;
+                            JournalModes {
+                                shuffle: root.shuffle;
+                                repeat-mode: root.repeat-mode;
+                                accent: root.accent;
+                                toggle-shuffle => { root.toggle-shuffle(); }
+                                cycle-repeat => { root.cycle-repeat(); }
+                            }
+                            JournalVolume {
+                                accent: root.accent;
+                                width: 91px;
+                                value <=> root.volume;
+                                changed-value(value) => { root.set-playback-volume(value / 100); }
                             }
                         }
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    if root.show-queue : Button {
-                        text: "Shuffle";
-                        accessible-checkable: true;
-                        accessible-checked: root.shuffle;
-                        primary: root.shuffle;
-                        clicked => { root.toggle-shuffle(); }
-                    }
-                    if root.show-queue : Button {
-                        text: root.repeat-mode == 1 ? "Repeat all" : (root.repeat-mode == 2 ? "Repeat one" : "Repeat off");
-                        min-width: 108px;
-                        primary: root.repeat-mode != 0;
-                        clicked => { root.cycle-repeat(); }
-                    }
-                    if root.show-playlists : Button {
-                        text: "Save queue as…";
-                        enabled: root.queue-rows.length > 0 && !root.playlists-busy
-                            && !playlists-panel.editing-name;
-                        clicked => { playlists-panel.create-from-queue(); }
-                    }
-                    if root.show-library : Text {
-                        text: root.library-scanning ? "Scanning folders…"
-                            : (root.library-tracks.length == 1 ? "1 track" : "\{root.library-tracks.length} tracks");
-                        color: root.subdued;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
                 }
-                if root.show-queue && root.queue-rows.length == 0 : Text {
-                    text: "Open files or add tracks from the library.";
-                    color: root.subdued;
-                    vertical-stretch: 1;
-                    vertical-alignment: center;
-                }
-                queue-list := ListView {
-                    visible: root.show-queue && root.queue-rows.length > 0;
-                    min-height: 0px;
-                    max-height: self.visible ? 100000px : 0px;
-                    vertical-stretch: self.visible ? 1 : 0;
-                    accessible-label: "Playback queue";
-                    for track[index] in root.queue-rows : HorizontalLayout {
-                        width: parent.width;
-                        height: 39px;
-                        spacing: 4px;
-                        TrackRow {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            track-title: track.title;
-                            current: index == root.current-track;
-                            activated => { root.play-track(track.id); }
-                        }
-                        Button {
-                            text: "↑";
-                            accessible-label: "Move \{track.title} up";
-                            enabled: index > 0;
-                            clicked => { root.move-queue-track(track.id, true); }
-                        }
-                        Button {
-                            text: "↓";
-                            accessible-label: "Move \{track.title} down";
-                            enabled: index + 1 < root.queue-rows.length;
-                            clicked => { root.move-queue-track(track.id, false); }
-                        }
-                        Button {
-                            text: "Remove";
-                            accessible-label: "Remove \{track.title} from queue";
-                            clicked => { root.remove-queue-track(track.id); }
-                        }
-                    }
-                }
-                if root.show-library : HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit {
-                        placeholder-text: "Search tracks";
-                        accessible-label: "Search library";
-                        min-width: 100px;
-                        text <=> root.library-query;
-                        edited(_) => { root.search-library(); }
-                    }
-                    Button {
-                        text: "Add folder…";
-                        enabled: !root.dialog-open && !root.library-scanning;
-                        clicked => { root.add-library-folder(); }
-                    }
-                    Button {
-                        text: "Refresh";
-                        enabled: !root.library-scanning && root.library-folders.length > 0;
-                        clicked => { root.refresh-library(); }
-                    }
-                }
-                if root.show-library && root.library-folders.length > 0 : HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Folders";
-                        color: root.subdued;
-                        vertical-alignment: center;
-                    }
-                    ComboBox {
-                        model: root.library-folders;
-                        current-index <=> root.folder-index;
-                        accessible-label: "Library folders";
-                        min-width: 100px;
+            }
+
+            if root.error-message != "" : Text {
+                text: root.error-message;
+                color: JournalTheme.error;
+                font-size: 12px;
+                height: 20px;
+                horizontal-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+            }
+
+            if !root.focus-mode : Rectangle {
+                height: 88px;
+                background: #0d1015f5;
+
+                Rectangle { y: 0px; width: parent.width; height: 1px; background: #ffffff24; }
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 9px;
                         horizontal-stretch: 1;
-                    }
-                    Button {
-                        text: "Remove folder";
-                        enabled: !root.library-scanning;
-                        clicked => { root.remove-library-folder(root.folder-index); }
-                    }
-                }
-                if root.show-library && root.library-notice != "" : Text {
-                    text: root.library-notice;
-                    color: #ffb7bf;
-                    font-size: 12px;
-                    min-width: 0px;
-                    overflow: elide;
-                }
-                if root.show-library && !root.library-scanning && root.library-tracks.length == 0 : Text {
-                    text: root.library-folders.length == 0 ? "Add a folder to find local music."
-                        : (root.library-query == "" ? "No supported audio files found." : "No matching tracks.");
-                    color: root.subdued;
-                    vertical-alignment: center;
-                    vertical-stretch: 1;
-                }
-                library-list := ListView {
-                    visible: root.show-library && root.library-tracks.length > 0;
-                    min-height: 0px;
-                    max-height: self.visible ? 100000px : 0px;
-                    vertical-stretch: self.visible ? 1 : 0;
-                    accessible-label: "Library tracks";
-                    for track[index] in root.library-tracks : HorizontalLayout {
-                        width: parent.width;
-                        height: 46px;
-                        spacing: 4px;
-                        TrackRow {
+                        min-width: 92px;
+
+                        if root.has-track : JournalCover {
+                            cross-axis-self-alignment: center;
+                            width: 42px;
+                            height: self.width;
+                            art: root.track-cover;
+                            accent: root.accent;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 3px;
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            two-lines: true;
-                            track-title: track.title;
-                            track-subtitle: track.subtitle;
-                            activated => { root.play-library-track(index); }
-                        }
-                        Button {
-                            text: "Add";
-                            accessible-label: "Add \{track.title} to queue";
-                            clicked => { root.add-library-track(index); }
+                            Text {
+                                text: root.has-track ? root.track-title : "Nothing playing";
+                                color: JournalTheme.text;
+                                font-size: 13px;
+                                font-weight: 650;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                            if root.track-artist != "" : Text {
+                                text: root.track-artist;
+                                color: JournalTheme.muted;
+                                font-size: 12px;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
                         }
                     }
-                }
-                playlists-panel := PlaylistsPanel {
-                    visible: root.show-playlists;
-                    min-height: 0px;
-                    max-height: self.visible ? 100000px : 0px;
-                    vertical-stretch: self.visible ? 1 : 0;
-                    names: root.playlist-names;
-                    tracks: root.playlist-tracks;
-                    selected-index <=> root.playlist-index;
-                    busy: root.playlists-busy;
-                    can-save: root.queue-rows.length > 0;
-                    message: root.playlist-message;
-                    error: root.playlist-error;
-                    action(action, name) => { root.playlist-action(action, name); }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        min-width: 170px;
+                        horizontal-stretch: 2;
+
+                        JournalTransport {
+                            has-track: root.has-track;
+                            playing: root.playing;
+                            can-previous: root.can-go-previous;
+                            can-next: root.can-go-next;
+                            accent: root.accent;
+                            previous => { root.previous-track(); }
+                            toggle => { root.toggle-playback(); }
+                            next => { root.next-track(); }
+                        }
+                        JournalTimeline {
+                            accent: root.accent;
+                            position <=> root.seek-position;
+                            duration: root.track-duration;
+                            has-track: root.has-track;
+                            edit-started => { root.editing-position = true; }
+                            seek(value) => { root.submit-seek(value); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        min-width: 94px;
+                        horizontal-stretch: 1;
+                        JournalModes {
+                            shuffle: root.shuffle;
+                            repeat-mode: root.repeat-mode;
+                            accent: root.accent;
+                            toggle-shuffle => { root.toggle-shuffle(); }
+                            cycle-repeat => { root.cycle-repeat(); }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            JournalVolume {
+                                accent: root.accent;
+                                width: 100px;
+                                value <=> root.volume;
+                                changed-value(value) => { root.set-playback-volume(value / 100); }
+                            }
+                        }
+                    }
                 }
             }
         }
