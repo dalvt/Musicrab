@@ -14,6 +14,10 @@ PNG cover when available. It reads tags as tracks become current and updates
 their titles in the queue. Files without a title or cover use the filename or
 the default artwork.
 
+On Linux, Musicrab supports desktop media keys and MPRIS playback controls.
+Musicrab saves the volume when the window closes and restores it at the next
+launch.
+
 ## Run on Fedora
 
 Install Rust stable, a C compiler, and the ALSA development headers:

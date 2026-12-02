@@ -114,6 +114,8 @@ export component PlayerWindow inherits Window {
     in property <float> track-duration;
     in property <bool> playing;
     in property <bool> dialog-open;
+    in property <bool> playback-stopped: true;
+    in property <int> track-revision;
     in property <string> error-message;
     in-out property <float> volume;
     private property <float> seek-position;
@@ -129,6 +131,7 @@ export component PlayerWindow inherits Window {
     callback play-track(int);
     callback seek(float);
     callback set-playback-volume(float);
+    callback desktop-state-changed();
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 

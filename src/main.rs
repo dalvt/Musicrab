@@ -1,5 +1,8 @@
 mod audio;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod metadata;
+mod settings;
 
 use std::{
     error::Error,
@@ -12,7 +15,7 @@ use std::{
     thread,
 };
 
-use audio::{Command, Update};
+use audio::{Command, Navigation, Update};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak,
 };
@@ -25,8 +28,10 @@ struct MetadataRequest {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let volume_settings = settings::VolumeSettings::load();
+    let initial_volume = volume_settings.initial;
     let window = PlayerWindow::new()?;
-    window.set_volume(audio::INITIAL_VOLUME * 100.0);
+    window.set_volume(initial_volume * 100.0);
 
     let (commands, receiver) = mpsc::channel();
     let (metadata_requests, metadata_receiver) = mpsc::channel();
@@ -40,7 +45,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let worker = thread::Builder::new()
         .name("musicrab-audio".into())
         .spawn(move || {
-            audio::run(receiver, |update| {
+            audio::run(receiver, initial_volume, |update| {
                 let request = update.track_changed.as_ref().map(|entry| MetadataRequest {
                     revision: revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
                     path: entry.path.clone(),
@@ -56,13 +61,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         })?;
 
     connect_controls(&window, &commands);
+    #[cfg(target_os = "linux")]
+    let desktop = desktop::connect(&window, &commands);
     let paths: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
     if !paths.is_empty() {
         commands.send(Command::Open(paths))?;
     }
 
     let result = window.run();
+    #[cfg(target_os = "linux")]
+    if let Some(desktop) = desktop {
+        desktop.shutdown();
+    }
     let _ = commands.send(Command::Shutdown);
+    if result.is_ok()
+        && let Err(error) = volume_settings.save(window.get_volume() / 100.0)
+    {
+        eprintln!("Could not save the volume: {error}");
+    }
     worker
         .join()
         .map_err(|_| "audio thread stopped unexpectedly")?;
@@ -114,6 +130,7 @@ fn show_metadata(window: PlayerWindow, tags: metadata::TrackMetadata) {
             SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(cover.as_raw(), width, height);
         window.set_track_cover(Image::from_rgba8(pixels));
     }
+    window.invoke_desktop_state_changed();
 }
 
 fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
@@ -169,7 +186,11 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
     let previous_commands = commands.clone();
     window.on_previous_track(move || {
         if let Some(window) = weak_window.upgrade() {
-            dispatch(&window, &previous_commands, Command::PreviousTrack);
+            dispatch(
+                &window,
+                &previous_commands,
+                Command::PreviousTrack(Navigation::Play),
+            );
         }
     });
 
@@ -177,7 +198,11 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
     let next_commands = commands.clone();
     window.on_next_track(move || {
         if let Some(window) = weak_window.upgrade() {
-            dispatch(&window, &next_commands, Command::NextTrack);
+            dispatch(
+                &window,
+                &next_commands,
+                Command::NextTrack(Navigation::Play),
+            );
         }
     });
 
@@ -194,6 +219,7 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
     window.on_set_playback_volume(move |volume| {
         if let Some(window) = weak_window.upgrade() {
             dispatch(&window, &volume_commands, Command::SetVolume(volume));
+            window.invoke_desktop_state_changed();
         }
     });
 }
@@ -217,6 +243,7 @@ fn update_window(window: PlayerWindow, update: Update) {
     }
     window.set_current_track(current_track);
     if let Some(track) = update.track_changed {
+        window.set_track_revision(window.get_track_revision().wrapping_add(1));
         window.set_track_title(track.title.into());
         window.set_track_artist(Default::default());
         window.set_track_album(Default::default());
@@ -229,6 +256,7 @@ fn update_window(window: PlayerWindow, update: Update) {
     );
     window.set_playback_position(update.position.as_secs_f32());
     window.set_playing(update.playing);
+    window.set_playback_stopped(update.stopped);
     if update.seek_finished || track_changed {
         window.invoke_finish_seek();
     }
@@ -238,4 +266,5 @@ fn update_window(window: PlayerWindow, update: Update) {
     if let Some(notice) = update.notice {
         window.set_error_message(notice.into());
     }
+    window.invoke_desktop_state_changed();
 }

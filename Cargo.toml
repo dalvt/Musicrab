@@ -9,6 +9,12 @@ lofty = "0.25"
 rfd = "0.18"
 rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "vorbis", "wav"] }
 slint = { version = "1.19", default-features = false, features = ["accessibility", "backend-winit", "compat-1-18", "raw-window-handle-06", "renderer-software", "std"] }
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+async-channel = "2.5"
+futures-lite = "2.6"
+mpris-server = "0.10"
 
 [build-dependencies]
 slint-build = "1.19"

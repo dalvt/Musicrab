@@ -14,12 +14,24 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 pub enum Command {
     Open(Vec<PathBuf>),
     PlayTrack(usize),
-    PreviousTrack,
-    NextTrack,
+    PreviousTrack(Navigation),
+    NextTrack(Navigation),
     TogglePlayback,
+    #[cfg(target_os = "linux")]
+    Play,
+    #[cfg(target_os = "linux")]
+    Pause,
+    #[cfg(target_os = "linux")]
+    Stop,
     Seek(f32),
     SetVolume(f32),
     Shutdown,
+}
+
+pub enum Navigation {
+    Play,
+    #[cfg(target_os = "linux")]
+    PreservePlaybackState,
 }
 
 pub struct Update {
@@ -29,6 +41,7 @@ pub struct Update {
     pub position: Duration,
     pub duration: Option<Duration>,
     pub playing: bool,
+    pub stopped: bool,
     pub seek_finished: bool,
     pub notice: Option<String>,
 }
@@ -84,12 +97,12 @@ struct Playback {
 }
 
 impl Playback {
-    fn new() -> Self {
+    fn new(volume: f32) -> Self {
         Self {
             queue: Vec::new(),
             track: None,
             output: None,
-            volume: INITIAL_VOLUME,
+            volume,
         }
     }
 
@@ -99,7 +112,7 @@ impl Playback {
         let Some(decoded) = decoded else {
             return (None, notice);
         };
-        if let Err(error) = self.start_track(decoded) {
+        if let Err(error) = self.start_track(decoded, Navigation::Play) {
             return (None, error);
         }
         let titles = queue.iter().map(|entry| entry.title.clone()).collect();
@@ -107,14 +120,21 @@ impl Playback {
         (Some(titles), notice)
     }
 
-    fn start_track(&mut self, decoded: DecodedTrack) -> Result<(), String> {
+    fn start_track(&mut self, decoded: DecodedTrack, navigation: Navigation) -> Result<(), String> {
         let duration = decoded.source.total_duration();
-        self.start_output(decoded.source)?;
+        let stopped = match navigation {
+            #[cfg(target_os = "linux")]
+            Navigation::PreservePlaybackState if self.output.is_none() => self.is_stopped(),
+            _ => {
+                self.start_output(decoded.source)?;
+                false
+            }
+        };
         self.track = Some(Track {
             index: decoded.index,
             duration,
             start_position: Duration::ZERO,
-            finished: false,
+            finished: stopped,
         });
         Ok(())
     }
@@ -139,36 +159,45 @@ impl Playback {
         Ok(())
     }
 
-    fn play_candidates(&mut self, indices: impl Iterator<Item = usize>) -> String {
+    fn play_candidates(
+        &mut self,
+        indices: impl Iterator<Item = usize>,
+        navigation: Navigation,
+    ) -> String {
         let (decoded, notice) = find_track(&self.queue, indices);
         if let Some(decoded) = decoded
-            && let Err(error) = self.start_track(decoded)
+            && let Err(error) = self.start_track(decoded, navigation)
         {
             return error;
         }
         notice
     }
 
-    fn next(&mut self) -> String {
+    fn next(&mut self, navigation: Navigation) -> String {
         let start = self.track.as_ref().map_or(0, |track| track.index + 1);
-        self.play_candidates(start..self.queue.len())
+        self.play_candidates(start..self.queue.len(), navigation)
     }
 
-    fn previous(&mut self) -> String {
+    fn previous(&mut self, navigation: Navigation) -> String {
         let end = self.track.as_ref().map_or(0, |track| track.index);
-        self.play_candidates((0..end).rev())
+        self.play_candidates((0..end).rev(), navigation)
     }
 
     fn toggle(&mut self) -> Result<(), String> {
+        if self.output.is_some() {
+            self.pause();
+            return Ok(());
+        }
+        self.play()
+    }
+
+    fn play(&mut self) -> Result<(), String> {
+        if self.output.is_some() {
+            return Ok(());
+        }
         let Some(track) = &self.track else {
             return Ok(());
         };
-
-        if self.output.is_some() {
-            self.stop_output(self.position(), false);
-            return Ok(());
-        }
-
         let start = if track.finished {
             Duration::ZERO
         } else {
@@ -181,6 +210,19 @@ impl Playback {
             track.finished = false;
         }
         Ok(())
+    }
+
+    fn pause(&mut self) {
+        if self.output.is_some() {
+            self.stop_output(self.position(), false);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn stop(&mut self) {
+        if self.track.as_ref().is_some_and(|track| !track.finished) {
+            self.stop_output(Duration::ZERO, true);
+        }
     }
 
     fn seek(&mut self, seconds: f32) -> Result<(), String> {
@@ -239,6 +281,10 @@ impl Playback {
         }
     }
 
+    fn is_stopped(&self) -> bool {
+        self.track.as_ref().is_none_or(|track| track.finished)
+    }
+
     fn finish_if_ended(&mut self) -> Option<String> {
         self.output
             .as_ref()
@@ -246,7 +292,7 @@ impl Playback {
         let track = self.track.as_ref()?;
         let previous_index = track.index;
         let end = track.duration.unwrap_or_else(|| self.position());
-        let notice = self.next();
+        let notice = self.next(Navigation::Play);
         if self.track.as_ref().map(|track| track.index) == Some(previous_index) {
             self.stop_output(end, true);
         }
@@ -272,6 +318,7 @@ impl Playback {
             position: self.position(),
             duration: self.track.as_ref().and_then(|track| track.duration),
             playing: self.output.is_some(),
+            stopped: self.is_stopped(),
             seek_finished,
             notice,
         }
@@ -320,8 +367,8 @@ fn decode_at(path: &Path, position: Duration) -> Result<AudioDecoder, String> {
     Ok(decoder)
 }
 
-pub fn run(commands: Receiver<Command>, mut publish: impl FnMut(Update)) {
-    let mut playback = Playback::new();
+pub fn run(commands: Receiver<Command>, initial_volume: f32, mut publish: impl FnMut(Update)) {
+    let mut playback = Playback::new(initial_volume);
     loop {
         let command = if playback.output.is_some() {
             match commands.recv_timeout(PROGRESS_INTERVAL) {
@@ -338,16 +385,18 @@ pub fn run(commands: Receiver<Command>, mut publish: impl FnMut(Update)) {
 
         let previous_track = playback.track.as_ref().map(|track| track.index);
         let mut queue_titles = None;
-        let seek_finished = matches!(
-            command,
+        let seek_finished = match command {
             Some(
                 Command::Seek(_)
-                    | Command::Open(_)
-                    | Command::PlayTrack(_)
-                    | Command::PreviousTrack
-                    | Command::NextTrack
-            )
-        );
+                | Command::Open(_)
+                | Command::PlayTrack(_)
+                | Command::PreviousTrack(_)
+                | Command::NextTrack(_),
+            ) => true,
+            #[cfg(target_os = "linux")]
+            Some(Command::Stop) => true,
+            _ => false,
+        };
         let notice = match command {
             Some(Command::Open(paths)) => {
                 let (titles, notice) = playback.replace_queue(paths);
@@ -355,11 +404,23 @@ pub fn run(commands: Receiver<Command>, mut publish: impl FnMut(Update)) {
                 Some(notice)
             }
             Some(Command::PlayTrack(index)) => {
-                Some(playback.play_candidates(std::iter::once(index)))
+                Some(playback.play_candidates(std::iter::once(index), Navigation::Play))
             }
-            Some(Command::PreviousTrack) => Some(playback.previous()),
-            Some(Command::NextTrack) => Some(playback.next()),
+            Some(Command::PreviousTrack(navigation)) => Some(playback.previous(navigation)),
+            Some(Command::NextTrack(navigation)) => Some(playback.next(navigation)),
             Some(Command::TogglePlayback) => Some(playback.toggle().err().unwrap_or_default()),
+            #[cfg(target_os = "linux")]
+            Some(Command::Play) => Some(playback.play().err().unwrap_or_default()),
+            #[cfg(target_os = "linux")]
+            Some(Command::Pause) => {
+                playback.pause();
+                None
+            }
+            #[cfg(target_os = "linux")]
+            Some(Command::Stop) => {
+                playback.stop();
+                None
+            }
             Some(Command::Seek(position)) => {
                 Some(playback.seek(position).err().unwrap_or_default())
             }
@@ -391,7 +452,7 @@ mod tests {
 
     #[test]
     fn seeking_in_a_paused_track_keeps_the_output_closed() {
-        let mut playback = Playback::new();
+        let mut playback = Playback::new(INITIAL_VOLUME);
         playback.queue.push(PathBuf::from("track.wav").into());
         playback.track = Some(Track {
             index: 0,
@@ -436,7 +497,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_replacement_preserves_the_current_queue() {
-        let mut playback = Playback::new();
+        let mut playback = Playback::new(INITIAL_VOLUME);
         playback.queue.push(PathBuf::from("existing.wav").into());
         let (titles, notice) = playback.replace_queue(vec![PathBuf::new()]);
 
