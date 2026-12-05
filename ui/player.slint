@@ -7,6 +7,7 @@ import {
 export { PlaylistAction }
 
 enum PlayerTab { queue, library, playlists }
+enum NavigationChord { idle, waiting, used }
 
 export struct LibraryRow {
     title: string,
@@ -151,6 +152,11 @@ export component PlayerWindow inherits Window {
     private property <bool> show-queue: root.active-tab == PlayerTab.queue;
     private property <bool> show-library: root.active-tab == PlayerTab.library;
     private property <bool> show-playlists: root.active-tab == PlayerTab.playlists;
+    private property <bool> library-search-focused;
+    private property <bool> typing: !root.focus-mode && ((root.show-library && root.library-search-focused)
+        || (root.show-playlists && playlists-panel.editing-name && playlists-panel.name-field-focused));
+    private property <NavigationChord> navigation-chord;
+    private property <bool> playback-space-held;
     private property <bool> managing-folders: !root.library-scanning && root.library-track-count == 0;
     private property <int> folder-index;
     private property <bool> has-track: root.current-track >= 0;
@@ -190,7 +196,17 @@ export component PlayerWindow inherits Window {
     callback play-library-track(int);
     callback playlist-action(PlaylistAction, string);
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+        shell.focus();
+    }
+
+    changed dialog-open => {
+        if root.dialog-open {
+            root.navigation-chord = NavigationChord.idle;
+            root.playback-space-held = false;
+        }
+    }
 
     changed library-folders => {
         if root.folder-index < 0 || root.folder-index >= root.library-folders.length {
@@ -218,6 +234,10 @@ export component PlayerWindow inherits Window {
         root.focus-mode = active;
         shell.focus();
         if !active { root.reveal-current-track(); }
+    }
+
+    pure function navigation-modifier(key: string) -> bool {
+        return key == Key.Control || key == Key.ControlR || key == Key.Shift || key == Key.ShiftR;
     }
 
     public function reveal-current-track() {
@@ -261,6 +281,66 @@ export component PlayerWindow inherits Window {
     shell := FocusScope {
         width: parent.width;
         height: parent.height;
+        capture-key-pressed(event) => {
+            if root.dialog-open { return reject; }
+
+            let mods = event.modifiers;
+            let both = mods.control && mods.shift;
+            if !both { root.navigation-chord = NavigationChord.idle; }
+            if root.navigation-modifier(event.text) {
+                if both && !event.repeat && root.navigation-chord == NavigationChord.idle {
+                    root.navigation-chord = mods.alt || mods.meta ? NavigationChord.used : NavigationChord.waiting;
+                }
+                return reject;
+            }
+
+            // Delay Next until the modifier pair is released so Tab can take precedence.
+            if both {
+                root.navigation-chord = NavigationChord.used;
+                if !mods.alt && !mods.meta && (event.text == Key.Tab || event.text == Key.Backtab) {
+                    if !event.repeat && root.can-go-previous { root.previous-track(); }
+                    return accept;
+                }
+            }
+
+            if event.text == Key.Space {
+                if !event.repeat {
+                    root.playback-space-held = root.has-track && !root.typing
+                        && !mods.control && !mods.shift && !mods.alt && !mods.meta;
+                    if root.playback-space-held { root.toggle-playback(); }
+                }
+                if root.playback-space-held { return accept; }
+            }
+            return reject;
+        }
+
+        capture-key-released(event) => {
+            if event.text == Key.Space && root.playback-space-held {
+                root.playback-space-held = false;
+                return accept;
+            }
+
+            let mods = event.modifiers;
+            if !mods.control || !mods.shift {
+                let next = root.navigation-chord == NavigationChord.waiting
+                    && root.navigation-modifier(event.text) && (mods.control || mods.shift)
+                    && !mods.alt && !mods.meta;
+                root.navigation-chord = NavigationChord.idle;
+                if next {
+                    if root.can-go-next { root.next-track(); }
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        focus-lost(reason) => {
+            if reason == FocusReason.window-activation {
+                root.navigation-chord = NavigationChord.idle;
+                root.playback-space-held = false;
+            }
+        }
+
         key-pressed(event) => {
             if root.focus-mode && event.text == Key.Escape {
                 root.set-focus-view(false);
@@ -486,6 +566,7 @@ export component PlayerWindow inherits Window {
                                 horizontal-stretch: 1;
                                 text <=> root.library-query;
                                 edited(_) => { root.search-library(); }
+                                changed has-focus => { root.library-search-focused = self.has-focus; }
                             }
                             JournalButton {
                                 label: "Manage folders";

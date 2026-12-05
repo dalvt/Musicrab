@@ -15,6 +15,7 @@ export component PlaylistsPanel inherits Rectangle {
     in property <color> accent: JournalTheme.accent;
     in-out property <int> selected-index;
     out property <bool> editing-name: root.form != NameForm.closed;
+    out property <bool> name-field-focused;
     callback action(PlaylistAction, string);
 
     private property <NameForm> form;
@@ -53,6 +54,7 @@ export component PlaylistsPanel inherits Rectangle {
                 enabled: !root.busy;
                 text <=> root.name;
                 init => { self.focus(); }
+                changed has-focus => { root.name-field-focused = self.has-focus; }
                 accepted(_) => { root.submit-name(); }
             }
             Button {

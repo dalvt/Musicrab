@@ -9,6 +9,10 @@ cannot be opened while advancing, Musicrab shows a message and tries the next
 track in that direction. **Play**, **Pause**, seek, and volume affect the current
 track.
 
+With Musicrab focused, press **Space** to play or pause, press and release
+**Ctrl + Shift** for the next track, or press **Ctrl + Shift + Tab** for the
+previous track. Space enters a space when a text field has focus.
+
 In **Queue**, use the arrow buttons to move a track or **Remove** to take it
 out of the queue. Moving a track keeps the current playback position. If you
 remove the current track, playback switches to a playable neighbor in the
