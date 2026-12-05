@@ -462,7 +462,7 @@ export component PlayerWindow inherits Window {
                             Button {
                                 min-height: JournalTheme.scaled(32px);
                                 text: "Refresh";
-                                enabled: !root.library-scanning && root.library-folders.length > 0;
+                                enabled: !root.library-scanning;
                                 clicked => { root.refresh-library(); }
                             }
                         }
@@ -499,7 +499,8 @@ export component PlayerWindow inherits Window {
                             symbol: JournalIcon.library;
                             title: root.library-folders.length == 0 ? "Your library is empty"
                                 : (root.library-query == "" ? "No supported audio files found" : "No matching tracks");
-                            description: root.library-folders.length == 0 ? "Add a folder to find local music." : "";
+                            description: root.library-folders.length == 0 ? "Add a folder to find local music."
+                                : (root.library-query == "" ? "Add another folder to look for music elsewhere." : "");
                             accent: root.accent;
                         }
                         library-list := ListView {

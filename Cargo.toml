@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+dirs = "6"
 fastrand = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 lofty = "0.25"
+notify = "8.2"
 rfd = "0.18"
 rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "vorbis", "wav"] }
 serde = { version = "1", features = ["derive"] }
