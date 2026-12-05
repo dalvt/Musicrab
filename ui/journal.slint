@@ -172,6 +172,47 @@ export component JournalCover inherits Rectangle {
     }
 }
 
+export component JournalEmptyState inherits Rectangle {
+    in property <JournalIcon> symbol;
+    in property <string> title;
+    in property <string> description;
+    in property <color> accent: JournalTheme.accent;
+
+    min-width: 0px;
+    vertical-stretch: 1;
+
+    VerticalLayout {
+        x: 0px;
+        alignment: center;
+        spacing: JournalTheme.scaled(9px);
+
+        JournalGlyph {
+            cross-axis-self-alignment: center;
+            width: JournalTheme.scaled(43px);
+            height: self.width;
+            symbol: root.symbol;
+            tint: root.accent;
+        }
+        Text {
+            text: root.title;
+            color: JournalTheme.text;
+            font-family: "DejaVu Serif";
+            font-size: JournalTheme.scaled(25px);
+            min-width: 0px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        if root.description != "" : Text {
+            text: root.description;
+            color: JournalTheme.muted;
+            font-size: JournalTheme.scaled(13px);
+            min-width: 0px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}
+
 export component JournalTransport inherits HorizontalLayout {
     in property <bool> has-track;
     in property <bool> playing;

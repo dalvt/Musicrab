@@ -1,5 +1,5 @@
 import { Button, ComboBox, LineEdit, ListView } from "std-widgets.slint";
-import { JournalTheme } from "journal.slint";
+import { JournalEmptyState, JournalIcon, JournalTheme } from "journal.slint";
 
 export enum PlaylistAction { refresh, select, create, update, rename, load }
 
@@ -12,6 +12,7 @@ export component PlaylistsPanel inherits Rectangle {
     in property <bool> can-save;
     in property <string> message;
     in property <bool> error;
+    in property <color> accent: JournalTheme.accent;
     in-out property <int> selected-index;
     out property <bool> editing-name: root.form != NameForm.closed;
     callback action(PlaylistAction, string);
@@ -119,18 +120,18 @@ export component PlaylistsPanel inherits Rectangle {
             overflow: elide;
         }
 
-        if !root.has-selection && !root.editing-name && root.message == "" : Text {
-            text: root.busy ? "Loading playlists…" : "Save the current queue to create a playlist.";
-            color: JournalTheme.muted;
-            vertical-stretch: 1;
-            vertical-alignment: center;
+        if !root.has-selection && !root.editing-name && root.message == "" : JournalEmptyState {
+            symbol: JournalIcon.playlists;
+            title: root.busy ? "Loading playlists…" : "No saved playlists";
+            description: root.busy ? "" : (root.can-save ? "Save the current queue to create a playlist."
+                : "Add tracks to the queue before saving a playlist.");
+            accent: root.accent;
         }
 
-        if root.has-selection && root.tracks.length == 0 && !root.editing-name : Text {
-            text: "This playlist is empty.";
-            color: JournalTheme.muted;
-            vertical-stretch: 1;
-            vertical-alignment: center;
+        if root.has-selection && root.tracks.length == 0 && !root.editing-name : JournalEmptyState {
+            symbol: JournalIcon.playlists;
+            title: "This playlist is empty";
+            accent: root.accent;
         }
 
         tracks-list := ListView {
