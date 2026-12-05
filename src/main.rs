@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let window = PlayerWindow::new()?;
     window.set_volume(initial_volume * 100.0);
     window.set_queue_rows(ModelRc::new(VecModel::<QueueRow>::default()));
+    window.set_shuffled_queue_rows(ModelRc::new(VecModel::<QueueRow>::default()));
     if !paths.is_empty() {
         window.invoke_show_queue_tab();
     }
@@ -146,6 +147,11 @@ fn show_metadata(
         let rows = window.get_queue_rows();
         if let Some(mut row) = rows.row_data(index) {
             row.title = window.get_track_title();
+            if window.get_shuffle() {
+                window
+                    .get_shuffled_queue_rows()
+                    .set_row_data(0, row.clone());
+            }
             rows.set_row_data(index, row);
         }
     }
@@ -329,14 +335,35 @@ fn update_queue(window: &PlayerWindow, change: QueueChange) {
     }
 }
 
+fn update_shuffled_queue(window: &PlayerWindow, order: Vec<usize>) {
+    let source = window.get_queue_rows();
+    let view = window.get_shuffled_queue_rows();
+    let rows = view
+        .as_any()
+        .downcast_ref::<VecModel<QueueRow>>()
+        .expect("the shuffled queue uses a VecModel");
+    rows.set_vec(
+        order
+            .into_iter()
+            .filter_map(|index| source.row_data(index))
+            .collect::<Vec<_>>(),
+    );
+}
+
 fn update_window(window: PlayerWindow, update: Update) {
     let current_track = update
         .current_track
         .and_then(|index| i32::try_from(index).ok())
         .unwrap_or(-1);
     let track_changed = update.track_change.is_some();
+    let shuffle_changed = update.shuffle != window.get_shuffle();
     if let Some(change) = update.queue_change {
         update_queue(&window, change);
+    }
+    if let Some(order) = update.shuffle_view {
+        update_shuffled_queue(&window, order);
+    } else if shuffle_changed && !update.shuffle {
+        update_shuffled_queue(&window, Vec::new());
     }
     window.set_current_track(current_track);
     if let Some(change) = update.track_change {
@@ -366,7 +393,7 @@ fn update_window(window: PlayerWindow, update: Update) {
     if update.seek_finished || track_changed {
         window.invoke_finish_seek();
     }
-    if track_changed {
+    if track_changed || shuffle_changed {
         window.invoke_reveal_current_track();
     }
     if let Some(notice) = update.notice {

@@ -113,6 +113,7 @@ export component PlayerWindow inherits Window {
     in property <image> artwork-backdrop;
     in property <color> accent: JournalTheme.accent;
     in property <[QueueRow]> queue-rows;
+    in property <[QueueRow]> shuffled-queue-rows;
     in property <[LibraryRow]> library-tracks;
     in property <int> library-track-count;
     in property <[string]> library-folders;
@@ -153,6 +154,9 @@ export component PlayerWindow inherits Window {
     private property <bool> managing-folders: !root.library-scanning && root.library-track-count == 0;
     private property <int> folder-index;
     private property <bool> has-track: root.current-track >= 0;
+    private property <[QueueRow]> visible-queue: root.shuffle ? root.shuffled-queue-rows : root.queue-rows;
+    private property <int> pinned-queue-rows: root.shuffle && root.has-track ? 1 : 0;
+    private property <int> current-queue-row: root.pinned-queue-rows == 1 ? 0 : root.current-track;
     private property <string> track-byline: root.track-artist != "" && root.track-album != ""
         ? "\{root.track-artist} · \{root.track-album}"
         : root.track-artist + root.track-album;
@@ -160,7 +164,8 @@ export component PlayerWindow inherits Window {
         ? "\{root.library-tracks.length} of \{root.library-track-count} tracks"
         : (root.library-track-count == 1 ? "1 track" : "\{root.library-track-count} tracks");
     private property <string> section-count: root.show-queue
-        ? (root.queue-rows.length == 1 ? "1 track" : "\{root.queue-rows.length} tracks")
+        ? (root.pinned-queue-rows == 1 ? "\{root.visible-queue.length - 1} up next"
+            : (root.visible-queue.length == 1 ? "1 track" : "\{root.visible-queue.length} tracks"))
         : (root.show-library
         ? (root.library-scanning ? "Scanning folders…" : root.library-count)
         : (root.playlist-names.length == 1 ? "1 saved playlist" : "\{root.playlist-names.length} saved playlists"));
@@ -217,7 +222,8 @@ export component PlayerWindow inherits Window {
 
     public function reveal-current-track() {
         if root.has-track && root.show-queue && !root.focus-mode {
-            queue-list.ensure-row-visible(root.current-track, ScrollBehavior.instant);
+            if root.shuffle { queue-list.content-y = 0px; }
+            else { queue-list.ensure-row-visible(root.current-queue-row, ScrollBehavior.instant); }
         }
     }
 
@@ -391,7 +397,7 @@ export component PlayerWindow inherits Window {
 
                         Rectangle { height: 1px; background: #ffffff20; }
 
-                        if root.show-queue && root.queue-rows.length == 0 : JournalEmptyState {
+                        if root.show-queue && root.visible-queue.length == 0 : JournalEmptyState {
                             symbol: JournalIcon.queue;
                             title: "Your queue is empty";
                             description: "Play music from your library or open audio files.";
@@ -399,12 +405,12 @@ export component PlayerWindow inherits Window {
                         }
 
                         queue-list := ListView {
-                            visible: root.show-queue && root.queue-rows.length > 0;
+                            visible: root.show-queue && root.visible-queue.length > 0;
                             min-height: 0px;
                             max-height: self.visible ? 100000px : 0px;
                             vertical-stretch: self.visible ? 1 : 0;
                             accessible-label: "Playback queue";
-                            for track[index] in root.queue-rows : Rectangle {
+                            for track[index] in root.visible-queue : Rectangle {
                                 width: parent.width;
                                 height: active-row.height + JournalTheme.scaled(4px);
 
@@ -416,7 +422,7 @@ export component PlayerWindow inherits Window {
                                         min-width: 0px;
                                         track-title: track.title;
                                         track-subtitle: self.current ? root.track-byline : "";
-                                        current: index == root.current-track;
+                                        current: index == root.current-queue-row;
                                         art: root.track-cover;
                                         accent: root.accent;
                                         activated => { root.play-track(track.id); }
@@ -427,7 +433,7 @@ export component PlayerWindow inherits Window {
                                         label: "Move \{track.title} up";
                                         icon-only: true;
                                         size: JournalTheme.scaled(31px);
-                                        enabled: index > 0;
+                                        enabled: index > root.pinned-queue-rows;
                                         clicked => { root.move-queue-track(track.id, true); }
                                     }
                                     JournalButton {
@@ -436,7 +442,7 @@ export component PlayerWindow inherits Window {
                                         label: "Move \{track.title} down";
                                         icon-only: true;
                                         size: JournalTheme.scaled(31px);
-                                        enabled: index + 1 < root.queue-rows.length;
+                                        enabled: index >= root.pinned-queue-rows && index + 1 < root.visible-queue.length;
                                         clicked => { root.move-queue-track(track.id, false); }
                                     }
                                     JournalButton {

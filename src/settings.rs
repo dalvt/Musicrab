@@ -20,6 +20,8 @@ pub struct PlaybackSession {
     pub position: Duration,
     #[serde(default)]
     pub shuffle: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shuffle_order: Option<Vec<usize>>,
     #[serde(default)]
     pub repeat: RepeatMode,
 }
@@ -144,6 +146,7 @@ mod tests {
             current_track: Some(1),
             position: Duration::from_nanos(8_123_456_789),
             shuffle: true,
+            shuffle_order: Some(vec![2, 1, 0]),
             repeat: RepeatMode::All,
         };
 
@@ -164,6 +167,7 @@ mod tests {
         assert_eq!(session.current_track, Some(0));
         assert_eq!(session.position, Duration::from_secs(1));
         assert!(!session.shuffle);
+        assert_eq!(session.shuffle_order, None);
         assert_eq!(session.repeat, RepeatMode::Off);
     }
 

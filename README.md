@@ -14,9 +14,11 @@ out of the queue. Moving a track keeps the current playback position. If you
 remove the current track, playback switches to a playable neighbor in the
 current playback order.
 
-**Shuffle** changes playback order while keeping the displayed queue order.
+With **Shuffle** on, **Queue** shows the current track first, followed by the
+upcoming tracks in playback order. The arrow buttons rearrange upcoming tracks,
+and **Previous** returns to earlier tracks in that order.
 The repeat button cycles through **Repeat off**, **Repeat all**, and
-**Repeat one**. Shuffle and repeat settings are saved with the queue.
+**Repeat one**. The shuffle order and repeat setting are saved with the queue.
 
 Musicrab shows the current track's title, artist, album, and embedded JPEG or
 PNG cover when available. It reads tags as tracks become current and updates
@@ -55,8 +57,8 @@ the top bar to see the current playback list.
 
 ## Playlists
 
-In **Playlists**, choose **Save queue as…** and enter a name to save the current
-queue in its displayed order. Select a saved playlist to preview its tracks.
+In **Playlists**, choose **Save queue as…** and enter a name to save the tracks
+shown in **Queue** in that order. Select a saved playlist to preview its tracks.
 **Load queue** opens it in the queue with playback paused.
 
 To edit a playlist, load it, then move or remove tracks in **Queue**. Return to
