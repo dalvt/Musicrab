@@ -185,19 +185,6 @@ fn connect_library_actions(
             dispatch(&window, &play_all, Command::Open { paths, start });
         }
     });
-
-    let weak = window.as_weak();
-    let playback = playback.clone();
-    window.on_add_library_track(move |row| {
-        let Some(window) = weak.upgrade() else { return };
-        let model = window.get_library_tracks();
-        if let (Ok(row), Some(model)) = (usize::try_from(row), library_model(&model))
-            && let Some(&index) = model.matches.get(row)
-        {
-            let path = model.catalog.tracks[index].path.clone();
-            dispatch(&window, &playback, Command::Append(path));
-        }
-    });
 }
 
 fn request_scan(window: &PlayerWindow, requests: &Sender<Request>, request: Request) {

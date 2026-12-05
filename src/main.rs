@@ -322,7 +322,6 @@ fn update_queue(window: &PlayerWindow, change: QueueChange) {
         QueueChange::Replace(entries) => {
             rows.set_vec(entries.into_iter().map(row).collect::<Vec<_>>())
         }
-        QueueChange::Append(id, title) => rows.push(row((id, title))),
         QueueChange::Swap(from, to) => rows.swap(from, to),
         QueueChange::Remove(index) => {
             rows.remove(index);

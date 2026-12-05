@@ -23,7 +23,6 @@ pub enum Command {
     },
     LoadPlaylist(Vec<PathBuf>),
     SnapshotQueue(Sender<Vec<OsString>>),
-    Append(PathBuf),
     PlayTrack(i32),
     MoveTrack(i32, Direction),
     RemoveTrack(i32),
@@ -76,7 +75,6 @@ pub enum RepeatMode {
 
 pub enum QueueChange {
     Replace(Vec<(i32, String)>),
-    Append(i32, String),
     Swap(usize, usize),
     Remove(usize),
 }
@@ -291,29 +289,6 @@ impl Playback {
 
     fn index_of(&self, id: i32) -> Option<usize> {
         self.queue.iter().position(|entry| entry.id == id)
-    }
-
-    fn append(&mut self, path: PathBuf) -> (QueueChange, String) {
-        let entry = self.entry(path);
-        let change = QueueChange::Append(entry.id, entry.title.clone());
-        let index = self.queue.len();
-        self.queue.push(entry);
-        if let Some(order) = &mut self.shuffled {
-            let upcoming = self
-                .track
-                .as_ref()
-                .and_then(|track| order.iter().position(|&index| index == track.index))
-                .map_or(0, |position| position + 1);
-            order.insert(fastrand::usize(upcoming..=order.len()), index);
-        }
-        self.save_session = true;
-        let notice = if self.track.is_none() {
-            let (decoded, notice) = find_track(&self.queue, std::iter::once(index));
-            self.start_candidate(decoded, Navigation::Pause, notice).1
-        } else {
-            String::new()
-        };
-        (change, notice)
     }
 
     fn move_track(&mut self, id: i32, direction: Direction) -> Option<QueueChange> {
@@ -801,11 +776,6 @@ pub fn run(
                 );
                 continue;
             }
-            Some(Command::Append(path)) => {
-                let (change, notice) = playback.append(path);
-                queue_change = Some(change);
-                Some(notice)
-            }
             Some(Command::PlayTrack(id)) => playback.play_track(id),
             Some(Command::MoveTrack(id, direction)) => {
                 queue_change = playback.move_track(id, direction);
@@ -1040,12 +1010,13 @@ mod tests {
         let path = directory.path().join("same.wav");
         fs::write(&path, TEST_WAV).unwrap();
         let mut playback = Playback::new(INITIAL_VOLUME);
-        let (QueueChange::Append(first, _), _) = playback.append(path.clone()) else {
-            panic!("expected an appended entry");
-        };
-        let (QueueChange::Append(second, _), _) = playback.append(path) else {
-            panic!("expected an appended entry");
-        };
+        playback.replace_queue(
+            vec![path.clone(), path],
+            QueueStart::Track(0),
+            Navigation::Pause,
+        );
+        let first = playback.queue[0].id;
+        let second = playback.queue[1].id;
         playback.seek(0.000125).unwrap();
         assert!(matches!(
             playback.move_track(first, Direction::Next),
@@ -1114,15 +1085,15 @@ mod tests {
     fn shuffled_navigation_visits_each_track_and_repeat_all_wraps() {
         let directory = tempfile::tempdir().unwrap();
         let mut playback = Playback::new(INITIAL_VOLUME);
-        for index in 0..3 {
-            let path = directory.path().join(format!("{index}.wav"));
-            fs::write(&path, TEST_WAV).unwrap();
-            playback.append(path);
-        }
+        let paths = (0..4)
+            .map(|index| {
+                let path = directory.path().join(format!("{index}.wav"));
+                fs::write(&path, TEST_WAV).unwrap();
+                path
+            })
+            .collect();
+        playback.replace_queue(paths, QueueStart::Track(0), Navigation::Pause);
         playback.set_shuffle(true);
-        let appended = directory.path().join("appended.wav");
-        fs::write(&appended, TEST_WAV).unwrap();
-        playback.append(appended);
         let QueueChange::Swap(..) = playback.move_track(0, Direction::Next).unwrap() else {
             panic!("expected swapped entries");
         };

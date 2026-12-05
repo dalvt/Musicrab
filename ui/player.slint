@@ -142,6 +142,9 @@ export component PlayerWindow inherits Window {
     private property <float> seek-position;
     private property <bool> editing-position;
     private property <bool> sidebar-compact;
+    private property <length> sidebar-width: root.sidebar-compact
+        ? JournalTheme.scaled(58px) : JournalTheme.scaled(169px);
+    private property <length> workspace-width: root.width - root.sidebar-width;
     private property <bool> focus-mode;
     private property <PlayerTab> active-tab: PlayerTab.library;
     private property <bool> show-queue: root.active-tab == PlayerTab.queue;
@@ -180,7 +183,6 @@ export component PlayerWindow inherits Window {
     callback search-library();
     callback play-library(bool);
     callback play-library-track(int);
-    callback add-library-track(int);
     callback playlist-action(PlaylistAction, string);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
@@ -270,8 +272,9 @@ export component PlayerWindow inherits Window {
                 vertical-stretch: root.focus-mode ? 0 : 1;
 
                 HorizontalLayout {
+                    x: 0px;
                     Rectangle {
-                        width: root.sidebar-compact ? JournalTheme.scaled(58px) : JournalTheme.scaled(169px);
+                        width: root.sidebar-width;
                         background: #0d1015ef;
                         VerticalLayout {
                             padding: JournalTheme.scaled(9px);
@@ -299,16 +302,6 @@ export component PlayerWindow inherits Window {
                                 }
                             }
 
-                            JournalButton {
-                                size: JournalTheme.scaled(39px);
-                                symbol: JournalIcon.queue;
-                                icon-only: root.sidebar-compact;
-                                align-start: true;
-                                label: "Queue";
-                                selected: root.show-queue;
-                                accent: root.accent;
-                                clicked => { root.show-queue-tab(); }
-                            }
                             JournalButton {
                                 size: JournalTheme.scaled(39px);
                                 symbol: JournalIcon.library;
@@ -369,8 +362,18 @@ export component PlayerWindow inherits Window {
                             }
                             JournalButton {
                                 cross-axis-self-alignment: center;
+                                label: "Queue";
+                                symbol: JournalIcon.queue;
+                                outlined: true;
+                                selected: root.show-queue;
+                                accent: root.accent;
+                                clicked => { root.show-queue-tab(); }
+                            }
+                            JournalButton {
+                                cross-axis-self-alignment: center;
                                 label: "Focus";
                                 symbol: JournalIcon.focus-view;
+                                icon-only: root.workspace-width < JournalTheme.scaled(550px);
                                 accent: root.accent;
                                 clicked => { root.set-focus-view(true); }
                             }
@@ -378,6 +381,7 @@ export component PlayerWindow inherits Window {
                                 cross-axis-self-alignment: center;
                                 label: "Open files…";
                                 symbol: JournalIcon.folder;
+                                icon-only: root.workspace-width < JournalTheme.scaled(490px);
                                 outlined: true;
                                 accent: root.accent;
                                 enabled: !root.dialog-open;
@@ -390,7 +394,7 @@ export component PlayerWindow inherits Window {
                         if root.show-queue && root.queue-rows.length == 0 : JournalEmptyState {
                             symbol: JournalIcon.queue;
                             title: "Your queue is empty";
-                            description: "Open files or add tracks from your library.";
+                            description: "Play music from your library or open audio files.";
                             accent: root.accent;
                         }
 
@@ -538,25 +542,12 @@ export component PlayerWindow inherits Window {
                             max-height: self.visible ? 100000px : 0px;
                             vertical-stretch: self.visible ? 1 : 0;
                             accessible-label: "Library tracks";
-                            for track[index] in root.library-tracks : HorizontalLayout {
+                            for track[index] in root.library-tracks : TrackRow {
                                 width: parent.width;
-                                height: JournalTheme.scaled(50px);
-                                spacing: JournalTheme.scaled(7px);
-                                TrackRow {
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    two-lines: true;
-                                    track-title: track.title;
-                                    track-subtitle: track.subtitle;
-                                    activated => { root.play-library-track(index); }
-                                }
-                                JournalButton {
-                                    cross-axis-self-alignment: center;
-                                    label: "Add";
-                                    outlined: true;
-                                    accessible-label: "Add \{track.title} to queue";
-                                    clicked => { root.add-library-track(index); }
-                                }
+                                two-lines: true;
+                                track-title: track.title;
+                                track-subtitle: track.subtitle;
+                                activated => { root.play-library-track(index); }
                             }
                         }
 

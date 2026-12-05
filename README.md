@@ -50,9 +50,8 @@ Open **Manage folders** beside the search field to add another location, remove
 a folder from the library, or refresh the scan.
 
 Search by title, artist, album, or filename. Selecting a result starts playback
-at that track with the displayed results as the new queue. Use **Add** beside a
-result to append it to the current queue. Adding to an empty queue selects the
-first playable track and leaves playback paused.
+at that track with the displayed results as the new queue. Select **Queue** in
+the top bar to see the current playback list.
 
 ## Playlists
 
@@ -60,9 +59,9 @@ In **Playlists**, choose **Save queue as…** and enter a name to save the curre
 queue in its displayed order. Select a saved playlist to preview its tracks.
 **Load queue** opens it in the queue with playback paused.
 
-To edit a playlist, load it, then add tracks from **Library** or move and remove
-tracks in **Queue**. Return to **Playlists** and choose **Update from queue** to
-save the new order and contents. Use **Rename…** to change the name.
+To edit a playlist, load it, then move or remove tracks in **Queue**. Return to
+**Playlists** and choose **Update from queue** to save the new order and
+contents. Use **Rename…** to change the name.
 
 ## Run on Fedora
 
