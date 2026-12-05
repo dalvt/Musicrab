@@ -22,7 +22,7 @@ use slint::{ComponentHandle, Model, ModelRc, ModelTracker, Timer, TimerMode, Vec
 
 use crate::{
     LibraryRow, PlayerWindow,
-    audio::{self, Command},
+    audio::{self, Command, QueueStart},
     dispatch, metadata, settings,
 };
 
@@ -152,7 +152,37 @@ fn connect_library_actions(
                 .iter()
                 .map(|&index| model.catalog.tracks[index].path.clone())
                 .collect();
-            dispatch(&window, &play, Command::Open { paths, start });
+            dispatch(
+                &window,
+                &play,
+                Command::Open {
+                    paths,
+                    start: QueueStart::Track(start),
+                },
+            );
+        }
+    });
+
+    let weak = window.as_weak();
+    let play_all = playback.clone();
+    window.on_play_library(move |shuffle| {
+        let Some(window) = weak.upgrade() else { return };
+        let model = window.get_library_tracks();
+        if let Some(model) = library_model(&model)
+            && !model.catalog.tracks.is_empty()
+        {
+            let paths = model
+                .catalog
+                .tracks
+                .iter()
+                .map(|track| track.path.clone())
+                .collect();
+            let start = if shuffle {
+                QueueStart::Shuffled
+            } else {
+                QueueStart::InOrder
+            };
+            dispatch(&window, &play_all, Command::Open { paths, start });
         }
     });
 
@@ -693,6 +723,7 @@ fn library_model(model: &ModelRc<LibraryRow>) -> Option<&LibraryModel> {
 }
 
 fn show_results(window: &PlayerWindow, catalog: Arc<Catalog>) {
+    window.set_library_track_count(i32::try_from(catalog.tracks.len()).unwrap_or(i32::MAX));
     let model = LibraryModel::new(catalog, &window.get_library_query());
     window.set_library_tracks(ModelRc::new(model));
 }

@@ -40,13 +40,14 @@ Passing audio files on the command line starts a new queue immediately.
 
 ## Local library
 
-On startup, Musicrab scans your system's Music and Downloads folders and their
-subdirectories in the background. Open **Library** to see the results. Changes
-in the included folders are picked up while Musicrab is open.
+Musicrab opens in **Library** and scans your system's Music and Downloads
+folders and their subdirectories in the background. The library updates as files
+change. **Play all** starts at the first track in library order. **Shuffle all**
+starts with a random track and plays the library in shuffled order. Both buttons
+use the full library, including while you search.
 
-Use **Add folder…** to include music stored elsewhere. **Remove folder** excludes
-a location from the library, including a folder found automatically. You can add
-it again any time. **Refresh** checks the configured locations and runs a new scan.
+Open **Manage folders** beside the search field to add another location, remove
+a folder from the library, or refresh the scan.
 
 Search by title, artist, album, or filename. Selecting a result starts playback
 at that track with the displayed results as the new queue. Use **Add** beside a

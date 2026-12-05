@@ -19,7 +19,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 pub enum Command {
     Open {
         paths: Vec<PathBuf>,
-        start: usize,
+        start: QueueStart,
     },
     LoadPlaylist(Vec<PathBuf>),
     SnapshotQueue(Sender<Vec<OsString>>),
@@ -45,6 +45,12 @@ pub enum Command {
     Seek(f32),
     SetVolume(f32),
     Shutdown,
+}
+
+pub enum QueueStart {
+    Track(usize),
+    InOrder,
+    Shuffled,
 }
 
 pub enum Navigation {
@@ -173,11 +179,19 @@ impl Playback {
     fn replace_queue(
         &mut self,
         paths: Vec<PathBuf>,
-        start: usize,
+        start: QueueStart,
         navigation: Navigation,
     ) -> (Option<QueueChange>, String) {
         let queue: Vec<_> = paths.into_iter().map(|path| self.entry(path)).collect();
-        let (decoded, notice) = find_track(&queue, start..queue.len());
+        let (first, wrap_end) = match start {
+            QueueStart::Track(index) => (index, 0),
+            QueueStart::Shuffled if !queue.is_empty() => {
+                let index = fastrand::usize(..queue.len());
+                (index, index)
+            }
+            QueueStart::InOrder | QueueStart::Shuffled => (0, 0),
+        };
+        let (decoded, notice) = find_track(&queue, (first..queue.len()).chain(0..wrap_end));
         if let Some(decoded) = decoded {
             if let Err(error) = self.start_track(decoded, navigation) {
                 return (None, error);
@@ -190,6 +204,11 @@ impl Playback {
         }
         self.queue = queue;
         self.save_session = true;
+        match start {
+            QueueStart::InOrder => self.shuffled = None,
+            QueueStart::Shuffled => self.shuffled = Some(Vec::new()),
+            QueueStart::Track(_) => {}
+        }
         self.rebuild_order();
         (Some(self.queue_replaced()), notice)
     }
@@ -725,7 +744,7 @@ pub fn run(
             )),
         }
     } else {
-        Some(playback.replace_queue(paths, 0, Navigation::Play))
+        Some(playback.replace_queue(paths, QueueStart::Track(0), Navigation::Play))
     };
     if let Some((change, notice)) = startup {
         publish(playback.update(change, None, false, Some(notice)));
@@ -767,7 +786,8 @@ pub fn run(
                 Some(notice)
             }
             Some(Command::LoadPlaylist(paths)) => {
-                let (change, notice) = playback.replace_queue(paths, 0, Navigation::Pause);
+                let (change, notice) =
+                    playback.replace_queue(paths, QueueStart::Track(0), Navigation::Pause);
                 queue_change = change;
                 Some(notice)
             }
@@ -914,11 +934,14 @@ mod tests {
         playback
             .queue
             .push(QueueEntry::new(0, "existing.wav".into()));
-        let (titles, notice) = playback.replace_queue(vec![PathBuf::new()], 0, Navigation::Play);
+        playback.set_shuffle(true);
+        let (titles, notice) =
+            playback.replace_queue(vec![PathBuf::new()], QueueStart::InOrder, Navigation::Play);
 
         assert!(titles.is_none());
         assert!(!notice.is_empty());
         assert_eq!(playback.queue[0].title, "existing");
+        assert!(playback.shuffled.is_some());
     }
 
     #[test]
@@ -929,21 +952,26 @@ mod tests {
         fs::write(&second, TEST_WAV).unwrap();
         let mut playback = Playback::new(INITIAL_VOLUME);
 
-        let (change, notice) =
-            playback.replace_queue(vec![first.clone(), second], 0, Navigation::Pause);
+        let (change, notice) = playback.replace_queue(
+            vec![first.clone(), second],
+            QueueStart::Track(0),
+            Navigation::Pause,
+        );
         assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.len() == 2));
         assert!(notice.contains("missing"));
         assert_eq!(playback.current_index(), Some(1));
         assert!(!playback.is_stopped());
         assert!(playback.output.is_none());
 
-        let (change, notice) = playback.replace_queue(vec![first], 0, Navigation::Pause);
+        let (change, notice) =
+            playback.replace_queue(vec![first], QueueStart::Track(0), Navigation::Pause);
         assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.len() == 1));
         assert!(notice.contains("missing"));
         assert_eq!(playback.current_index(), None);
         assert!(playback.is_stopped());
 
-        let (change, notice) = playback.replace_queue(Vec::new(), 0, Navigation::Pause);
+        let (change, notice) =
+            playback.replace_queue(Vec::new(), QueueStart::Track(0), Navigation::Pause);
         assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.is_empty()));
         assert!(notice.is_empty());
         assert!(playback.into_session().unwrap().paths.is_empty());
@@ -1046,6 +1074,40 @@ mod tests {
         let empty = playback.into_session().unwrap();
         assert!(empty.paths.is_empty());
         assert_eq!(empty.current_track, None);
+    }
+
+    #[test]
+    fn playing_the_library_applies_the_requested_order_to_every_track() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..4)
+            .map(|index| {
+                let path = directory.path().join(format!("{index}.wav"));
+                fs::write(&path, TEST_WAV).unwrap();
+                path
+            })
+            .collect();
+        let mut playback = Playback::new(INITIAL_VOLUME);
+
+        let (change, notice) =
+            playback.replace_queue(paths.clone(), QueueStart::Shuffled, Navigation::Pause);
+        assert!(matches!(change, Some(QueueChange::Replace(rows)) if rows.len() == paths.len()));
+        assert!(notice.is_empty());
+        assert!(playback.shuffled.is_some());
+        let mut visited = vec![playback.current_index().unwrap()];
+        while playback.navigate(Direction::Next, Navigation::Pause).0 {
+            visited.push(playback.current_index().unwrap());
+        }
+        visited.sort_unstable();
+        assert_eq!(visited, [0, 1, 2, 3]);
+
+        let (change, notice) =
+            playback.replace_queue(paths, QueueStart::InOrder, Navigation::Pause);
+        assert!(change.is_some());
+        assert!(notice.is_empty());
+        assert!(playback.shuffled.is_none());
+        assert_eq!(playback.current_index(), Some(0));
+        assert!(playback.navigate(Direction::Next, Navigation::Pause).0);
+        assert_eq!(playback.current_index(), Some(1));
     }
 
     #[test]

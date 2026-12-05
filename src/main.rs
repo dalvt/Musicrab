@@ -17,7 +17,7 @@ use std::{
     thread,
 };
 
-use audio::{Command, Direction, Navigation, QueueChange, TrackChange, Update};
+use audio::{Command, Direction, Navigation, QueueChange, QueueStart, TrackChange, Update};
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak,
 };
@@ -34,10 +34,13 @@ struct MetadataRequest {
 fn main() -> Result<(), Box<dyn Error>> {
     let volume_settings = settings::VolumeSettings::load();
     let initial_volume = volume_settings.initial;
-    let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let paths: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let window = PlayerWindow::new()?;
     window.set_volume(initial_volume * 100.0);
     window.set_queue_rows(ModelRc::new(VecModel::<QueueRow>::default()));
+    if !paths.is_empty() {
+        window.invoke_show_queue_tab();
+    }
 
     let (commands, receiver) = mpsc::channel();
     let (metadata_requests, metadata_receiver) = mpsc::channel();
@@ -190,7 +193,7 @@ fn connect_controls(window: &PlayerWindow, commands: &Sender<Command>) {
                         &commands,
                         Command::Open {
                             paths: paths.collect(),
-                            start: 0,
+                            start: QueueStart::Track(0),
                         },
                     );
                 }

@@ -114,6 +114,7 @@ export component PlayerWindow inherits Window {
     in property <color> accent: JournalTheme.accent;
     in property <[QueueRow]> queue-rows;
     in property <[LibraryRow]> library-tracks;
+    in property <int> library-track-count;
     in property <[string]> library-folders;
     in property <bool> library-scanning;
     in property <string> library-notice;
@@ -142,20 +143,23 @@ export component PlayerWindow inherits Window {
     private property <bool> editing-position;
     private property <bool> sidebar-compact;
     private property <bool> focus-mode;
-    private property <PlayerTab> active-tab;
+    private property <PlayerTab> active-tab: PlayerTab.library;
     private property <bool> show-queue: root.active-tab == PlayerTab.queue;
     private property <bool> show-library: root.active-tab == PlayerTab.library;
     private property <bool> show-playlists: root.active-tab == PlayerTab.playlists;
+    private property <bool> managing-folders: !root.library-scanning && root.library-track-count == 0;
     private property <int> folder-index;
     private property <bool> has-track: root.current-track >= 0;
     private property <string> track-byline: root.track-artist != "" && root.track-album != ""
         ? "\{root.track-artist} · \{root.track-album}"
         : root.track-artist + root.track-album;
+    private property <string> library-count: root.library-tracks.length < root.library-track-count
+        ? "\{root.library-tracks.length} of \{root.library-track-count} tracks"
+        : (root.library-track-count == 1 ? "1 track" : "\{root.library-track-count} tracks");
     private property <string> section-count: root.show-queue
         ? (root.queue-rows.length == 1 ? "1 track" : "\{root.queue-rows.length} tracks")
         : (root.show-library
-        ? (root.library-scanning ? "Scanning folders…"
-        : (root.library-tracks.length == 1 ? "1 track" : "\{root.library-tracks.length} tracks"))
+        ? (root.library-scanning ? "Scanning folders…" : root.library-count)
         : (root.playlist-names.length == 1 ? "1 saved playlist" : "\{root.playlist-names.length} saved playlists"));
 
     callback open-files;
@@ -174,6 +178,7 @@ export component PlayerWindow inherits Window {
     callback remove-library-folder(int);
     callback refresh-library();
     callback search-library();
+    callback play-library(bool);
     callback play-library-track(int);
     callback add-library-track(int);
     callback playlist-action(PlaylistAction, string);
@@ -445,13 +450,53 @@ export component PlayerWindow inherits Window {
 
                         if root.show-library : HorizontalLayout {
                             spacing: JournalTheme.scaled(8px);
+                            JournalButton {
+                                label: "Play all";
+                                symbol: JournalIcon.play;
+                                primary: true;
+                                accent: root.accent;
+                                accessible-label: "Play all library tracks";
+                                enabled: root.library-track-count > 0;
+                                clicked => { root.play-library(false); }
+                            }
+                            JournalButton {
+                                label: "Shuffle all";
+                                symbol: JournalIcon.shuffle;
+                                outlined: true;
+                                accent: root.accent;
+                                accessible-label: "Shuffle all library tracks";
+                                enabled: root.library-track-count > 0;
+                                clicked => { root.play-library(true); }
+                            }
                             LineEdit {
-                                min-height: JournalTheme.scaled(32px);
+                                min-height: JournalTheme.scaled(34px);
                                 placeholder-text: "Search tracks";
                                 accessible-label: "Search library";
                                 min-width: JournalTheme.scaled(98px);
+                                horizontal-stretch: 1;
                                 text <=> root.library-query;
                                 edited(_) => { root.search-library(); }
+                            }
+                            JournalButton {
+                                label: "Manage folders";
+                                symbol: JournalIcon.folder;
+                                icon-only: true;
+                                outlined: true;
+                                selected: root.managing-folders;
+                                checkable: true;
+                                accent: root.accent;
+                                clicked => { root.managing-folders = !root.managing-folders; }
+                            }
+                        }
+                        if root.show-library && root.managing-folders : HorizontalLayout {
+                            spacing: JournalTheme.scaled(8px);
+                            if root.library-folders.length > 0 : ComboBox {
+                                min-height: JournalTheme.scaled(32px);
+                                model: root.library-folders;
+                                current-index <=> root.folder-index;
+                                accessible-label: "Library folders";
+                                min-width: JournalTheme.scaled(100px);
+                                horizontal-stretch: 1;
                             }
                             Button {
                                 min-height: JournalTheme.scaled(32px);
@@ -465,28 +510,13 @@ export component PlayerWindow inherits Window {
                                 enabled: !root.library-scanning;
                                 clicked => { root.refresh-library(); }
                             }
-                        }
-                        if root.show-library && root.library-folders.length > 0 : HorizontalLayout {
-                            spacing: JournalTheme.scaled(8px);
-                            Text {
-                                text: "Folders";
-                                color: JournalTheme.muted;
-                                vertical-alignment: center;
-                            }
-                            ComboBox {
-                                min-height: JournalTheme.scaled(32px);
-                                model: root.library-folders;
-                                current-index <=> root.folder-index;
-                                accessible-label: "Library folders";
-                                min-width: JournalTheme.scaled(100px);
-                                horizontal-stretch: 1;
-                            }
-                            Button {
+                            if root.library-folders.length > 0 : Button {
                                 min-height: JournalTheme.scaled(32px);
                                 text: "Remove folder";
                                 enabled: !root.library-scanning;
                                 clicked => { root.remove-library-folder(root.folder-index); }
                             }
+                            if root.library-folders.length == 0 : Rectangle { horizontal-stretch: 1; }
                         }
                         if root.show-library && root.library-notice != "" : Text {
                             text: root.library-notice;
@@ -497,10 +527,9 @@ export component PlayerWindow inherits Window {
                         }
                         if root.show-library && !root.library-scanning && root.library-tracks.length == 0 : JournalEmptyState {
                             symbol: JournalIcon.library;
-                            title: root.library-folders.length == 0 ? "Your library is empty"
-                                : (root.library-query == "" ? "No supported audio files found" : "No matching tracks");
-                            description: root.library-folders.length == 0 ? "Add a folder to find local music."
-                                : (root.library-query == "" ? "Add another folder to look for music elsewhere." : "");
+                            title: root.library-track-count > 0 ? "No matching tracks"
+                                : (root.library-folders.length == 0 ? "Your library is empty" : "No supported audio files found");
+                            description: root.library-track-count == 0 ? "Use Manage folders to include your music." : "";
                             accent: root.accent;
                         }
                         library-list := ListView {
