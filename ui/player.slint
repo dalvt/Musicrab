@@ -702,21 +702,27 @@ export component PlayerWindow inherits Window {
                 min-width: 0px;
             }
 
-            if !root.focus-mode : Rectangle {
+            if !root.focus-mode : footer := Rectangle {
+                private property <length> inset: JournalTheme.scaled(14px);
+                private property <length> column-gap: JournalTheme.scaled(12px);
+                private property <length> column-space: self.width - 2 * (self.inset + self.column-gap);
+                // Equal side columns keep playback centered as track metadata changes.
+                private property <length> side-width: max(JournalTheme.scaled(210px),
+                    (self.column-space - JournalTheme.scaled(540px)) / 2);
                 height: JournalTheme.scaled(88px);
                 background: #0d1015f5;
 
                 Rectangle { y: 0px; width: parent.width; height: 1px; background: #ffffff24; }
 
                 HorizontalLayout {
-                    padding-left: JournalTheme.scaled(14px);
-                    padding-right: JournalTheme.scaled(14px);
-                    spacing: JournalTheme.scaled(12px);
+                    x: 0px;
+                    padding-left: footer.inset;
+                    padding-right: footer.inset;
+                    spacing: footer.column-gap;
 
                     HorizontalLayout {
+                        width: footer.side-width;
                         spacing: JournalTheme.scaled(9px);
-                        horizontal-stretch: 1;
-                        min-width: JournalTheme.scaled(92px);
 
                         if root.has-track : JournalCover {
                             cross-axis-self-alignment: center;
@@ -730,29 +736,45 @@ export component PlayerWindow inherits Window {
                             spacing: JournalTheme.scaled(3px);
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            Text {
+                            title := Text {
                                 text: root.has-track ? root.track-title : "Nothing playing";
                                 color: JournalTheme.text;
                                 font-size: JournalTheme.scaled(13px);
                                 font-weight: 650;
                                 min-width: 0px;
+                                wrap: word-wrap;
+                                max-lines: 2;
                                 overflow: elide;
+
+                                if root.has-track && title.preferred-width > title.width : Tooltip {
+                                    VerticalLayout {
+                                        width: JournalTheme.scaled(280px);
+                                        preferred-width: self.width;
+                                        padding: JournalTheme.scaled(8px);
+                                        Text {
+                                            text: root.track-title;
+                                            color: JournalTheme.text;
+                                            font-size: JournalTheme.scaled(12px);
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
                             }
                             if root.track-artist != "" : Text {
                                 text: root.track-artist;
                                 color: JournalTheme.muted;
                                 font-size: JournalTheme.scaled(12px);
                                 min-width: 0px;
+                                max-lines: 1;
                                 overflow: elide;
                             }
                         }
                     }
 
                     VerticalLayout {
+                        width: footer.column-space - 2 * footer.side-width;
                         alignment: center;
                         spacing: JournalTheme.scaled(3px);
-                        min-width: JournalTheme.scaled(170px);
-                        horizontal-stretch: 2;
 
                         JournalTransport {
                             has-track: root.has-track;
@@ -775,10 +797,9 @@ export component PlayerWindow inherits Window {
                     }
 
                     VerticalLayout {
+                        width: footer.side-width;
                         alignment: center;
                         spacing: JournalTheme.scaled(2px);
-                        min-width: JournalTheme.scaled(94px);
-                        horizontal-stretch: 1;
                         JournalModes {
                             shuffle: root.shuffle;
                             repeat-mode: root.repeat-mode;
